@@ -232,8 +232,8 @@ Golf.start = function (THREE, RAPIER) {
   addEventListener('keyup', (e) => held.delete(e.key.toLowerCase()));
   addEventListener('blur', () => held.clear());
   addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || e.target.type === 'text') return;
     if (editing) return editor.key(e);
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.type === 'text') return;
     if (e.target.type !== 'range') held.add(e.key.toLowerCase());
     if (e.key === 'Enter' && online.active && !e.target.matches('button:focus-visible')) {
       e.preventDefault();

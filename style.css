@@ -89,6 +89,7 @@ button:disabled { opacity: .55; cursor: default; }
 #plan { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; cursor: grab; }
 #plan.adding, #plan.adding * { cursor: crosshair; }
 #planZoom { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 6px; }
+#planUndo { order: 1; margin-left: auto; display: flex; gap: 6px; }
 #editorHelp { padding: 8px 12px; font-size: 14px; min-height: 56px; }
 #editorHelp.trouble { color: #2a2444; background: #ffb3a6; }
 #plan .edge { stroke-linecap: round; }

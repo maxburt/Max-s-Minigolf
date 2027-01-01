@@ -18,6 +18,32 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
   let planStale = true, courseStale = true, cost = 0, builtAt = 0, clock = 0, shading = '';
   let ownOrbit = { yaw: 0, pitch: 0.95, distance: 30 }, gameOrbit;
 
+  // ---- Undo and redo: the level as text, after every change since it was opened.
+  let past = [], future = [], present = '';
+  // A held-down arrow key keeps adding to one step.
+  function remember(sameStep) {
+    const now = JSON.stringify(level);
+    if (now !== present) {
+      if (!sameStep || !past.length) past.push(present);
+      future = [];
+      present = now;
+    }
+    $('undo').disabled = !past.length;
+    $('redo').disabled = !future.length;
+  }
+  function travel(from, to) {
+    if (drag || !from.length) return;
+    // Keep the selection only if nothing was added or removed, as it is kept by number.
+    const count = () => [level.posts, level.blocks, level.movers, ...level.areas.map((a) => a.outline), '', ...level.rails].map((list) => list.length).join();
+    const before = count();
+    to.push(present);
+    present = from.pop();
+    level = JSON.parse(present);
+    if (count() !== before) selected = null;
+    update();
+  }
+  const undo = () => travel(past, future), redo = () => travel(future, past);
+
   // ---- Saved levels, in this browser only
   function saved() {
     const list = store.get('levels');
@@ -28,7 +54,10 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
   function use(next, nextId = null, was) {
     level = next;
     id = nextId;
-    before = was ?? JSON.stringify(level);
+    present = JSON.stringify(level);
+    before = was ?? present;
+    past = [];
+    future = [];
     height = L.heightOf(level);
     selected = adding = drag = null;
     const b = L.bounds(level);
@@ -407,7 +436,9 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
         colour('Walls', '#' + colors.wood.toString(16).padStart(6, '0'), (v) => { colors.wood = parseInt(v.slice(1), 16); }),
         row(button('Save to a file', toFile, 'quiet'), button('Open a file', () => $('levelFile').click(), 'quiet')),
         row(...(changed() ? [button(id ? 'Go back to last save' : 'Start over', () => {
-          if (mayLeave()) use(JSON.parse(before), id);
+          level = JSON.parse(before);
+          selected = null;
+          update();
         }, 'quiet')] : []), ...(id ? [button('Delete level', removeLevel, 'quiet')] : [])));
     }
     const { kind, a, i } = selected;
@@ -474,15 +505,16 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     $('testLevel').disabled = !!trouble;
   }
   // Once a change is finished.
-  function finished() {
+  function finished(sameStep = false) {
+    remember(sameStep === true);
     keepDraft();
     showPicker();
   }
-  function update() {
+  function update(sameStep) {
     shade();
     refresh();
     showPanel();
-    finished();
+    finished(sameStep);
   }
   function showPicker() {
     const option = (value, text) => make('option', { value, textContent: text });
@@ -517,6 +549,8 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
   $('planIn').addEventListener('click', () => zoom(0.8));
   $('planOut').addEventListener('click', () => zoom(1.25));
   $('planFit').addEventListener('click', fit);
+  $('undo').addEventListener('click', undo);
+  $('redo').addEventListener('click', redo);
   $('saveLevel').addEventListener('click', save);
   $('testLevel').addEventListener('click', () => { if (!L.problem(level)) play(L.toHole(level)); });
   $('closeEditor').addEventListener('click', close);
@@ -566,6 +600,14 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     },
     key(e) {
       const on = e.target;
+      if (e.ctrlKey || e.metaKey) {
+        // Text boxes have their own undo.
+        const k = e.key.toLowerCase();
+        if (e.altKey || on.type === 'text' || (k !== 'z' && k !== 'y')) return;
+        e.preventDefault();
+        return k === 'y' || e.shiftKey ? redo() : undo();
+      }
+      if (e.altKey) return;
       if (on.matches('select, input:not([type=range])')) return;
       const nudge = { ArrowLeft: [-0.1, 0], ArrowRight: [0.1, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1] }[e.key];
       if (e.key === 'Escape') { if (adding) setAdding(null); else select(null); }
@@ -574,7 +616,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
         e.preventDefault();
         const what = selected.kind === 'area' ? { ...selected, kind: 'move' } : selected;
         level = moved(level, what, ...nudge);
-        update();
+        update(e.repeat);
       }
     },
   };

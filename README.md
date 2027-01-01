@@ -30,6 +30,7 @@ Press **E** or choose **Level editor**. The plan is on the left and a live 3D pr
 
 - It opens on a copy of the hole you were playing. The menu at the top left starts an empty level, copies another hole, or opens a saved level. The nine holes themselves never change.
 - Drag the tee (T), the cup (C), corners, walls, posts, blocks, gates, spinners, moons and rail points. Arrow keys nudge what is selected, and Delete removes it.
+- **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y) go back and forth through every change since you opened the level. Reloading the page or opening another level clears the list.
 - Click a wall to take it away, add a corner, or extend the course from there. Click a piece to change its size or speed.
 - **Test play** plays the level. Press **E** to go back to the editor.
 - **Save** keeps the level in this browser, on this computer. **Save to a file** makes a file you can back up, or open on another computer.

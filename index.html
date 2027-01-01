@@ -91,7 +91,12 @@
     <button id="testLevel" type="button">Test play</button>
     <button id="closeEditor" type="button" class="quiet">Close</button>
   </div>
-  <div class="bar" id="editorTools" role="group" aria-label="Add a piece"><span>Add:</span></div>
+  <div class="bar" id="editorTools" role="group" aria-label="Add a piece"><span>Add:</span>
+    <div id="planUndo" role="group" aria-label="Undo and redo">
+      <button id="undo" type="button" title="Ctrl+Z" disabled>Undo</button>
+      <button id="redo" type="button" title="Ctrl+Y" disabled>Redo</button>
+    </div>
+  </div>
   <div id="planBox">
     <svg id="plan" role="application" aria-label="Plan of the level"></svg>
     <div id="planZoom">
