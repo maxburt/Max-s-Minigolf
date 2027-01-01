@@ -173,7 +173,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     const out = ([x, s]) => [snap(x + (q[1] - p[1]) / size * 3), snap(s - (q[0] - p[0]) / size * 3)];
     const [x, s] = middle([p, q]), lift = fine(heightsNow()[a](x, s));
     setWall(a, i, false);
-    level.areas.push({ id: L.nextId(level), outline: [[...q], [...p], out(p), out(q)], open: [0], lift, flat: true, ramp: null });
+    level.areas.push({ id: L.nextId(level), outline: [[...q], [...p], out(p), out(q)], open: [0], tall: [], lift, flat: true, ramp: null });
     select({ kind: 'edge', a: level.areas.length - 1, i: 2 });
     // Show the new part if it is off the plan.
     const off = (v, mid, size) => Math.abs(v - mid) > size * look.scale / 2 - 0.5;
@@ -200,7 +200,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     const faces = ([c, d], [x, s], [tx, ts]) => (d[1] - c[1]) * (tx - x) - (d[0] - c[0]) * (ts - s) > 0;
     const all = heightsNow(), low = fine(all[a](...from)), next = L.copy(level);
     next.areas.push({
-      id: L.nextId(level), outline: [[...q], [...p], [...v], [...u]], open: [0, 2],
+      id: L.nextId(level), outline: [[...q], [...p], [...v], [...u]], open: [0, 2], tall: [],
       lift: low, flat: true, ramp: { from: 0, to: 2, rise: fine(all[b](...to) - low) },
     });
     next.areas[a].open.push(i);
@@ -336,7 +336,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
   // A copy of a platform above it, or below it if up is negative.
   function addOver(a, up) {
     const area = level.areas[a], [x, s] = middle(area.outline);
-    level.areas.push({ id: L.nextId(level), outline: L.copy(area.outline), open: [], lift: snap(Math.min(HIGHEST, Math.max(-HIGHEST, heightsNow()[a](x, s) + up))), flat: true, ramp: null });
+    level.areas.push({ id: L.nextId(level), outline: L.copy(area.outline), open: [], tall: [], lift: snap(Math.min(HIGHEST, Math.max(-HIGHEST, heightsNow()[a](x, s) + up))), flat: true, ramp: null });
     select({ kind: 'area', a: level.areas.length - 1 });
     update();
   }
@@ -367,7 +367,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     if (kind === 'platform') {
       // On top of another platform, it goes above it.
       const lift = top === null ? 0 : snap(Math.min(HIGHEST, top + 1.5));
-      level.areas.push({ id: L.nextId(level), lift, flat: true, ramp: null, outline: [[-2, -2], [2, -2], [2, 2], [-2, 2]].map(([dx, ds]) => [snap(x + dx), snap(s + ds)]), open: [] });
+      level.areas.push({ id: L.nextId(level), lift, flat: true, ramp: null, outline: [[-2, -2], [2, -2], [2, 2], [-2, 2]].map(([dx, ds]) => [snap(x + dx), snap(s + ds)]), open: [], tall: [] });
       select({ kind: 'area', a: level.areas.length - 1 });
     }
     update();
@@ -533,7 +533,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     order.forEach((a) => out.push(`<polygon data-k="area:${a}" class="floor${isOn('area', a)}" points="${points(level.areas[a].outline)}" fill="${level.colors.turf[0]}"/>`));
     out.push(shading);
     level.hills.forEach((o) => out.push(`<circle class="track" cx="${o.x}" cy="${-o.s}" r="${o.r}" stroke-width="${1.5 * k}" stroke-dasharray="${4 * k}"/>`));
-    level.areas.forEach(({ outline, open, tall }, a) => outline.forEach((p, i) => {
+    level.areas.forEach(({ outline, open, tall = [] }, a) => outline.forEach((p, i) => {
       const high = tall.find(([j]) => j === i)?.[1], q = outline[(i + 1) % outline.length], line = `x1="${p[0]}" y1="${-p[1]}" x2="${q[0]}" y2="${-q[1]}"`;
       const way = open.includes(i) ? `stroke="#fff6e6" stroke-opacity=".55" stroke-width="${2 * k}" stroke-dasharray="${5 * k}"` : `stroke="${wood}" stroke-width="${Math.max(0.2, 3 * k)}"`;
       out.push(`<line ${line} class="edge${isOn('edge', a, i)}" ${way}/><line ${line} data-k="edge:${a}:${i}" class="grab" stroke-width="${Math.max(0.25, 14 * k)}"/>`);

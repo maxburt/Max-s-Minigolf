@@ -537,9 +537,11 @@ Golf.start = function (THREE, RAPIER) {
       sim.body.rotation(), dt, sim.time - sim.DT + spare);
   }
   function frame(now) {
-    advance(Math.min(0.1, Math.max(0, (now - last) / 1000)));
-    last = now;
+    // Ask for the next one first, so that an error in one frame doesn't freeze the game.
     requestAnimationFrame(frame);
+    const passed = Math.min(0.1, Math.max(0, (now - last) / 1000));
+    last = now;
+    advance(passed);
   }
 
   loadHole(0);
