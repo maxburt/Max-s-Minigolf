@@ -10,6 +10,7 @@ header { top: 16px; left: 16px; display: grid; gap: 6px; padding: 12px 16px; }
 h1 { font-size: 22px; line-height: 1.2; color: #ffd27a; }
 #holes { display: flex; gap: 5px; }
 #holes button { width: 30px; padding: 4px 0; }
+#ownLevels { font: inherit; width: 100%; padding: 5px 6px; color: #2a2444; background: #fff6e6; border: 0; border-radius: 8px; }
 #score { display: flex; flex-wrap: wrap; gap: 2px 16px; }
 #score strong { width: 100%; }
 #score b { font-variant-numeric: tabular-nums; }
@@ -134,6 +135,9 @@ button:disabled { opacity: .55; cursor: default; }
   nav { top: 156px; left: 16px; right: 16px; justify-content: flex-start; }
   nav button { padding: 6px 10px; font-size: 14px; }
   .panel { top: 246px; }
+  /* The host has one more line at the top left. */
+  body:has(#ownLevels:not([hidden])) nav { top: 194px; }
+  body:has(#ownLevels:not([hidden])) .panel { top: 284px; }
   .online #players { bottom: 250px; }
   .online #hint, .online #result { bottom: 70px; }
   .online #hint { max-width: calc(100vw - 32px); }

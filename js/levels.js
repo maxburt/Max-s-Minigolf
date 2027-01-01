@@ -11,7 +11,7 @@
 //       ends at wall to, and its heights follow the platforms it joins there.
 window.Golf = window.Golf || {};
 
-Golf.levels = (() => {
+Golf.createLevels = function () {
   const MAX_SIZE = 60; // metres
   const same = (a, b) => Math.abs(a[0] - b[0]) < 0.01 && Math.abs(a[1] - b[1]) < 0.01;
   const copy = (v) => JSON.parse(JSON.stringify(v));
@@ -328,4 +328,5 @@ Golf.levels = (() => {
   const nextId = (level) => Math.max(0, ...level.areas.map((a) => a.id || 0)) + 1;
 
   return { blank: () => settle(blank()), fromHole, toHole, heightOf, heights, below, settle, notice, isBridge, indexOn, nextId, within, partner, same, copy, bounds, badShape, problem, clean };
-})();
+};
+Golf.levels = Golf.createLevels();

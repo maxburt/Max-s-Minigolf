@@ -3,7 +3,8 @@
 // them, and relays the traffic when a direct connection isn't possible.
 //
 // Every player simulates their own ball and sends where it is. The host keeps
-// the list of players, picks the hole, and passes everything along.
+// the list of players, picks the hole, and passes everything along. A hole can also be
+// a level from the host's editor, which is sent to everyone as data.
 window.Golf = window.Golf || {};
 
 Golf.PLAYER_COLORS = ['#ef6a5a', '#4aa3df', '#59c08a', '#ffc93c', '#b07be0', '#ff9a3d', '#f08cc0', '#5fd0d6'];
@@ -22,7 +23,7 @@ Golf.createOnline = function (on) {
     const holes = JSON.stringify(Golf.HOLES, (key, v) => typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v);
     const heights = Golf.HOLES.map((h) => String(h.height)).join();
     const solids = JSON.stringify(Object.entries(Golf.OBJECTS).map(([kind, o]) => [kind, o.solid]));
-    const text = ('4' + holes + heights + solids + Golf.buildCourse + Golf.createSim).replace(/\s+/g, '');
+    const text = ('4' + holes + heights + solids + Golf.groundOf + Golf.createLevels + Golf.buildCourse + Golf.createSim).replace(/\s+/g, '');
     let hash = 5381;
     for (let i = 0; i < text.length; i++) hash = (hash * 33 ^ text.charCodeAt(i)) >>> 0;
     return hash.toString(36);
@@ -51,7 +52,10 @@ Golf.createOnline = function (on) {
       const v = r.tuning?.[key];
       tuning[key] = Number.isFinite(v) && v > 0 && v <= 40 ? v : Golf.DEFAULT_TUNING[key];
     }
-    return { hole: r.hole, serial: r.serial, round: r.round, startedAt: r.startedAt, tuning };
+    // A level from someone else gets the same checks as one from a file.
+    const level = r.level ? Golf.levels.clean(r.level) : null;
+    if (r.level && (!level || Golf.levels.problem(level))) return null;
+    return { hole: r.hole, level, serial: r.serial, round: r.round, startedAt: r.startedAt, tuning };
   }
 
   const online = {
@@ -83,7 +87,15 @@ Golf.createOnline = function (on) {
     });
     return library;
   }
-  const send = (conn, message) => { if (conn?.open) conn.send(message); };
+  // One message can hold about 16 kB, and a level can be bigger, so it goes in parts.
+  const PART = 4000, MAX_PARTS = 200;
+  const send = (conn, message) => {
+    if (!conn?.open) return;
+    if (!message.room?.level) return conn.send(message);
+    const text = JSON.stringify(message), of = Math.ceil(text.length / PART);
+    for (let i = 0; i < of; i++) conn.send({ t: 'part', i, of, text: text.slice(i * PART, (i + 1) * PART) });
+  };
+  online.fits = (level) => JSON.stringify(level).length < PART * (MAX_PARTS - 10);
   const broadcast = (s, message, except) => s.guests.forEach((g) => { if (g !== except && g.id !== undefined) send(g.conn, message); });
 
   function begin(isHost, code) {
@@ -240,10 +252,10 @@ Golf.createOnline = function (on) {
     else send(s.conn, { t: 'chat', text: cleanChat(text) });
   };
 
-  // The host moves everyone to a hole.
-  online.startHole = function (hole, newRound) {
+  // The host moves everyone to a hole, or to a level of their own.
+  online.startHole = function (hole, newRound, level = null) {
     const s = session, old = s.room;
-    setRoom(s, { ...old, hole, serial: old.serial + 1, round: old.round + (newRound ? 1 : 0), startedAt: performance.now() });
+    setRoom(s, { ...old, hole, level, serial: old.serial + 1, round: old.round + (newRound ? 1 : 0), startedAt: performance.now() });
     s.players = s.players.map((p) => ({ ...p, strokes: 0, done: false, scores: newRound ? p.scores.map(() => null) : p.scores }));
     broadcast(s, { t: 'hole', room: s.room, players: s.players });
     on.hole(newRound);
@@ -276,6 +288,18 @@ Golf.createOnline = function (on) {
 
   function fromHost(s, m) {
     s.heard = performance.now();
+    if (m.t === 'part') {
+      if (!whole(m.of, MAX_PARTS) || typeof m.text !== 'string' || m.text.length > PART) return;
+      if (m.i === 0) s.parts = [];
+      if (!s.parts || m.i !== s.parts.length) return;
+      s.parts.push(m.text);
+      if (s.parts.length < m.of) return;
+      let message = null;
+      try { message = JSON.parse(s.parts.join('')); } catch { /* not for us */ }
+      s.parts = null;
+      if (message && message.t !== 'part') fromHost(s, message);
+      return;
+    }
     if (m.t === 'no') {
       return end(s, m.why === 'full' ? `That game is full (${MAX_PLAYERS} players).`
         : `These copies don’t match. Yours is version ${version} and the host’s is ${typeof m.version === 'string' ? m.version.slice(0, 10) : 'an older one'}. ${location.protocol.startsWith('http') ? 'Both of you should reload the page.' : 'Both of you need to open the same, newest file.'}`);
@@ -309,7 +333,7 @@ Golf.createOnline = function (on) {
     if (m.t === 'players' && Array.isArray(m.players)) setPlayers(s, players());
     if (m.t === 'hole') {
       const room = cleanRoom(m.room);
-      if (!room || !Array.isArray(m.players)) return;
+      if (!room || !Array.isArray(m.players)) return end(s, 'The host’s level could not be opened.');
       const newRound = room.round !== s.room.round;
       setRoom(s, room);
       s.players = players();

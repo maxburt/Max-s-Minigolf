@@ -722,10 +722,11 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
   $('undo').addEventListener('click', undo);
   $('redo').addEventListener('click', redo);
   $('saveLevel').addEventListener('click', save);
-  $('testLevel').addEventListener('click', () => { if (!L.problem(level)) play(L.toHole(level)); });
+  $('testLevel').addEventListener('click', () => { if (!L.problem(level)) play(L.copy(level)); });
   $('closeEditor').addEventListener('click', close);
 
   const editor = {
+    saved,
     // Opens on what was last being edited, or on a copy of the hole being played.
     open(hole) {
       gameOrbit = { ...view.orbit };

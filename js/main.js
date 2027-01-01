@@ -15,7 +15,7 @@ Golf.start = function (THREE, RAPIER) {
   const view = Golf.createView(THREE, canvas);
   const round = [];               // strokes for each finished hole
   let current = 0, course, sim;
-  let custom = false;             // playing a level from the editor, not one of the holes
+  let custom = null;              // the level from the editor being played, if it isn't one of the holes
   let editing = false;            // the level editor is open
   let drag = null, aim = null;
   const online = Golf.createOnline({
@@ -61,7 +61,7 @@ Golf.start = function (THREE, RAPIER) {
       const total = round.reduce((a, b) => a + b, 0), par = Golf.HOLES.reduce((a, h) => a + h.par, 0);
       $('roundText').textContent = `All ${Golf.HOLES.length} holes: ${plural(total)}, par ${par}`;
     }
-    $('next').textContent = custom ? 'Back to editor' : last ? 'New round' : 'Next hole';
+    $('next').textContent = custom ? online.active ? (levelAfter() ? 'Next level' : 'Back to the holes') : 'Back to editor' : last ? 'New round' : 'Next hole';
     $('result').hidden = false;
     if (online.active) {
       $('hint').classList.add('off');
@@ -89,8 +89,12 @@ Golf.start = function (THREE, RAPIER) {
   }
   function loadHole(index) {
     current = index;
-    custom = false;
+    custom = null;
     show(Golf.HOLES[index]);
+  }
+  function loadLevel(level) {
+    custom = level;
+    show(Golf.levels.toHole(level));
   }
   function show(hole) {
     setEditing(false);
@@ -111,7 +115,7 @@ Golf.start = function (THREE, RAPIER) {
   // ---- Level editor. It covers the game, and shows the level in the game's own view.
   const editor = Golf.createEditor(THREE, {
     store, view, toast,
-    play(hole) { custom = true; show(hole); },
+    play: loadLevel,
     close() { loadHole(current); },
   });
   function setEditing(on) {
@@ -233,7 +237,7 @@ Golf.start = function (THREE, RAPIER) {
   addEventListener('blur', () => held.clear());
   addEventListener('keydown', (e) => {
     if (editing) return editor.key(e);
-    if (e.ctrlKey || e.metaKey || e.altKey || e.target.type === 'text') return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.matches('select, [type=text]')) return;
     if (e.target.type !== 'range') held.add(e.key.toLowerCase());
     if (e.key === 'Enter' && online.active && !e.target.matches('button:focus-visible')) {
       e.preventDefault();
@@ -252,7 +256,7 @@ Golf.start = function (THREE, RAPIER) {
   $('restart').addEventListener('click', restart);
   $('again').addEventListener('click', restart);
   $('editButton').addEventListener('click', openEditor);
-  $('next').addEventListener('click', () => custom ? openEditor() : chooseHole((current + 1) % Golf.HOLES.length, current === Golf.HOLES.length - 1));
+  $('next').addEventListener('click', () => goNext());
   $('friendsButton').addEventListener('click', () => togglePanel('friends'));
   $('hatsButton').addEventListener('click', () => togglePanel('hats'));
   $('tuneButton').addEventListener('click', () => togglePanel('tuning'));
@@ -339,13 +343,53 @@ Golf.start = function (THREE, RAPIER) {
   function showWaiting() {
     const playing = online.players.filter((p) => !p.done);
     let text = playing.length ? `Still playing: ${names(playing)}` : 'Everyone has finished.';
-    if (!playing.length && current === Golf.HOLES.length - 1) {
+    if (custom) {
+      const least = Math.min(...online.players.map((p) => p.strokes)), best = online.players.filter((p) => p.strokes === least);
+      if (!playing.length && online.players.length > 1) text = best.length > 1 ? `${names(best)} tie with ${least}!` : `${best[0].name} wins with ${least}!`;
+    } else if (!playing.length && current === Golf.HOLES.length - 1) {
       // Only players who were there for every hole can win the round.
       const totals = online.players.filter((p) => p.scores.every(Boolean)).map((p) => [p, p.scores.reduce((a, b) => a + b)]);
       const least = Math.min(...totals.map(([, n]) => n)), best = totals.filter(([, n]) => n === least).map(([p]) => p);
       if (totals.length > 1) text = best.length > 1 ? `${names(best)} tie the round with ${least}!` : `${best[0].name} wins the round with ${least}!`;
     }
     $('waiting').textContent = online.isHost ? text : `${text} The host starts the next hole.`;
+  }
+  // ---- Playing your own levels with friends. The host picks one of their saved levels.
+  // Returns the level, ready to send, or null after saying what is wrong with it.
+  function readyLevel(level) {
+    const tidy = Golf.levels.clean(level), trouble = tidy ? Golf.levels.problem(tidy) : 'It could not be read.';
+    if (trouble) return toast(`“${level.name}” is not ready. ${trouble}`), null;
+    if (!online.fits(tidy)) return toast(`“${level.name}” is too big to send to friends.`), null;
+    return tidy;
+  }
+  let ownLevels = [];
+  function showOwnLevels() {
+    ownLevels = editor.saved();
+    const option = (text, value) => Object.assign(document.createElement('option'), { textContent: text, value });
+    $('ownLevels').replaceChildren(option(ownLevels.length ? 'Play one of your levels…' : 'No saved levels yet', ''), ...ownLevels.map((e, i) => option(e.level.name, i)));
+    $('ownLevels').disabled = !ownLevels.length;
+  }
+  function startLevel(entry) {
+    const level = entry && readyLevel(entry.level);
+    if (level) online.startHole(current, false, level);
+  }
+  // The next saved level, after the one being played, that can be played.
+  function levelAfter() {
+    const at = ownLevels.findIndex((e) => JSON.stringify(e.level) === JSON.stringify(custom));
+    return at < 0 ? undefined : ownLevels.find((e, i) => i > at && !Golf.levels.problem(e.level) && online.fits(e.level));
+  }
+  $('ownLevels').addEventListener('change', () => {
+    const entry = ownLevels[$('ownLevels').value];
+    $('ownLevels').value = '';
+    $('ownLevels').blur();
+    startLevel(entry);
+  });
+  function goNext() {
+    if (custom && !online.active) return openEditor();
+    if (custom && levelAfter()) return startLevel(levelAfter());
+    // After a level, carry on with the round where it was.
+    if (custom && !round[current]) return chooseHole(current);
+    chooseHole((current + 1) % Golf.HOLES.length, current === Golf.HOLES.length - 1);
   }
   // Which buttons make sense alone, hosting, or visiting.
   function showOnline() {
@@ -355,12 +399,14 @@ Golf.start = function (THREE, RAPIER) {
     $('connected').hidden = $('chat').hidden = $('players').hidden = $('waiting').hidden = !on;
     $('restart').hidden = $('again').hidden = $('tuneButton').hidden = $('editButton').hidden = on;
     $('next').hidden = guest;
+    $('ownLevels').hidden = !online.isHost || !on;
+    if (on && !guest) showOwnLevels();
     tabs.forEach((tab) => { tab.disabled = guest; });
     for (const id of ['host', 'joinCode']) $(id).disabled = online.busy;
     $('joinForm').querySelector('button').disabled = online.busy;
     if (!on) return;
     $('roomCode').textContent = online.code;
-    $('roomHelp').textContent = guest ? 'The host picks the hole.' : `${location.protocol.startsWith('http') ? 'Copy the invite and send it to friends. It opens the game with this code filled in.' : 'Friends open their copy of the game, press F and enter this code.'} You pick the hole for everyone.`;
+    $('roomHelp').textContent = guest ? 'The host picks the hole.' : `${location.protocol.startsWith('http') ? 'Copy the invite and send it to friends. It opens the game with this code filled in.' : 'Friends open their copy of the game, press F and enter this code.'} You pick the hole for everyone, or one of your own levels at the top left.`;
   }
   function onlineStart() {
     // Everyone plays with the host's tuning while the game lasts.
@@ -379,7 +425,9 @@ Golf.start = function (THREE, RAPIER) {
   }
   function onlineHole(newRound) {
     if (newRound) round.length = 0;
-    loadHole(online.room.hole);
+    current = online.room.hole;
+    if (online.room.level) loadLevel(online.room.level);
+    else loadHole(current);
     shareScore();
     shareBall();
   }
@@ -402,7 +450,12 @@ Golf.start = function (THREE, RAPIER) {
     start();
     showOnline();
   }
-  $('host').addEventListener('click', () => connect(() => online.host({ hole: current, tuning: { ...tuning } })));
+  // Hosting during a test play starts everyone on that level.
+  $('host').addEventListener('click', () => {
+    const level = custom && readyLevel(custom);
+    if (custom && !level) return;
+    connect(() => online.host({ hole: current, level, tuning: { ...tuning } }));
+  });
   $('joinForm').addEventListener('submit', (e) => {
     e.preventDefault();
     connect(() => online.join($('joinCode').value));

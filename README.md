@@ -37,7 +37,9 @@ Press **E** or choose **Level editor**. The plan is on the left and a live 3D pr
 - **Test play** plays the level. Press **E** to go back to the editor.
 - **Save** keeps the level in this browser, on this computer. **Save to a file** makes a file you can back up, or open on another computer.
 
-At full power, the ball can climb about 3 metres. Two things can't be done yet: changing hills (a copied hole keeps the hills it has, where they are), and playing your own levels with friends.
+At full power, the ball can climb about 3 metres. Changing hills can't be done yet: a copied hole keeps the hills it has, where they are.
+
+To play your levels with friends, start a game and pick one from **Play one of your levels** at the top left. It lists the levels you have saved. Starting a game during a test play puts everyone on that level straight away. The level is sent to your friends by itself, and only you need to have it. Your own levels don't count towards the nine-hole round.
 
 ## Changing the game
 
