@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Max's Minigolf: physics checks</title>
+<style>body { font: 16px/1.5 "Segoe UI", sans-serif; margin: 32px; } .pass { color: #0a6b3d; } .fail { color: #b3261e; font-weight: 700; }</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+  "rapier": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs"
+} }
+</script>
+</head>
+<body>
+<h1>Max's Minigolf: physics checks</h1>
+<ul id="out"></ul>
+<p id="done">Running…</p>
+<script src="js/holes.js"></script>
+<script src="js/course.js"></script>
+<script src="js/physics.js"></script>
+<script src="js/checks.js"></script>
+<script type="module">
+  const THREE = await import('three');
+  const { default: RAPIER } = await import('rapier');
+  await RAPIER.init();
+  Golf.runChecks(THREE, RAPIER);
+</script>
+</body>
+</html>

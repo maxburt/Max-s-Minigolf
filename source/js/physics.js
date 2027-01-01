@@ -1,0 +1,370 @@
+// Ball physics. Rapier handles collisions, gravity, moving pieces and the cup.
+// Rapier has no rolling resistance, so the turf's drag is applied here: a
+// constant slow-down, like a real green, which makes putts stop cleanly.
+window.Golf = window.Golf || {};
+
+Golf.DEFAULT_TUNING = {
+  maxSpeed: 13,      // ball speed at full power
+  rollDrag: 1.7,     // how quickly the turf slows the ball
+  wallBounce: 0.75,  // speed kept after hitting a wall
+  gravity: 18,       // higher than 9.81 because the ball is drawn oversized
+  jump: 4.2,         // upward speed of a jump
+};
+
+Golf.createSim = function (RAPIER, course, tuning) {
+  const R = Golf.BALL_RADIUS, DT = 1 / 120, FLOOR_BOUNCE = 0.25;
+  const { cup, height } = course;
+  const world = new RAPIER.World({ x: 0, y: -tuning.gravity, z: 0 });
+  world.timestep = DT;
+
+  // The turf is one flat plane, re-laid under the ball every step to match the
+  // slope there. A triangle mesh would be simpler, but fast balls trip on the
+  // seams between its triangles and jump off the course.
+  const turf = world.createCollider(new RAPIER.ColliderDesc(new RAPIER.HalfSpace({ x: 0, y: 1, z: 0 }))
+    .setFriction(0).setRestitution(FLOOR_BOUNCE));
+  // The cup is a real hole. It takes over from the turf once the ball is above it.
+  const cupCollider = world.createCollider(RAPIER.ColliderDesc.trimesh(
+    new Float32Array(course.cupMesh.positions), new Uint32Array(course.cupMesh.indices),
+  ).setFriction(0).setRestitution(FLOOR_BOUNCE));
+
+  const turn = (yaw) => ({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) });
+  const bouncy = [], slopedWalls = [];
+
+  for (const e of course.edges) {
+    // A lip sits inside an open edge, just under the turf, and is the face a
+    // ball hits if it falls short. A wall sits outside its edge.
+    const top = e.open ? e.low - 0.05 : e.high + course.WALL_HEIGHT;
+    const bottom = -0.6, mid = (e.from + e.to) / 2, t = course.WALL_THICKNESS / 2, side = e.open ? -t : t;
+    const collider = world.createCollider(
+      RAPIER.ColliderDesc.cuboid((e.to - e.from) / 2, (top - bottom) / 2, t)
+        .setTranslation(e.a[0] + e.dir[0] * mid + e.out[0] * side, (top + bottom) / 2, -(e.a[1] + e.dir[1] * mid + e.out[1] * side))
+        .setRotation(turn(Math.atan2(e.dir[1], e.dir[0])))
+        .setFriction(0));
+    bouncy.push(collider);
+    // A wall beside a slope is one tall box, so it has no joints to catch on.
+    if (e.sloped) slopedWalls.push(collider);
+  }
+  for (const p of course.posts) {
+    bouncy.push(world.createCollider(RAPIER.ColliderDesc.cylinder(course.POST_HEIGHT / 2, p.radius)
+      .setTranslation(p.x, height(p.x, p.s) + course.POST_HEIGHT / 2, -p.s).setFriction(0)));
+  }
+  for (const b of course.blocks) {
+    bouncy.push(world.createCollider(RAPIER.ColliderDesc.cuboid(b.hx, course.WALL_HEIGHT / 2, b.hs)
+      .setTranslation(b.x, height(b.x, b.s) + course.WALL_HEIGHT / 2, -b.s).setFriction(0)));
+  }
+  for (const leg of course.legs) {
+    for (const foot of leg.feet) {
+      const half = (leg.top - foot.ground) / 2;
+      bouncy.push(world.createCollider(RAPIER.ColliderDesc.cylinder(half, course.LEG_RADIUS)
+        .setTranslation(foot.x, foot.ground + half, -foot.s).setFriction(0)));
+    }
+  }
+  const movers = course.movers.map((m) => {
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased());
+    const half = course.MOVER_HEIGHT / 2;
+    const shape = m.radius ? RAPIER.ColliderDesc.cylinder(half, m.radius) : RAPIER.ColliderDesc.cuboid(m.hx, half, m.hs);
+    bouncy.push(world.createCollider(shape.setFriction(0), body));
+    return { m, body };
+  });
+  const moverPlace = (m, time) => {
+    const p = Golf.moverPose(m, time);
+    return [{ x: p.x, y: height(p.x, p.s) + course.MOVER_HEIGHT / 2, z: -p.s }, turn(p.yaw)];
+  };
+
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true).setCanSleep(false));
+  const ballCollider = world.createCollider(
+    RAPIER.ColliderDesc.ball(R).setFriction(0).setRestitution(0)
+      .setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Max), body);
+
+  const zero = { x: 0, y: 0, z: 0 };
+  const sim = {
+    DT, body, tuning,
+    state: 'rest',            // rest | moving | sunk
+    strokes: 0,
+    time: 0,                  // drives the moving pieces
+    grounded: true,
+    grinding: false,
+    lean: 0,                  // the player's balance keys on a rail: -1, 0 or 1
+    balance: 0,               // -1..1 on a rail. The ball falls off at either end
+    balanceSpeed: 0,
+    position: { ...zero },
+    previous: { ...zero },
+    events: [],
+  };
+  let safe, slowTime = 0, movingTime = 0, jumpWanted = 0, jumpRest = 0;
+  let normal = { x: 0, y: 1, z: 0 };
+  let grind = null, railRest = 0, lastRide = { time: -9, balance: 0 };
+
+  function layGround() {
+    const { x, y, z } = sim.position, s = -z, ground = height(x, s);
+    const d = Math.hypot(x - cup.x, s - cup.s), inside = course.inside(x, s);
+    const overCup = d < cup.radius || (y < cup.y + R / 2 && d < cup.radius + R);
+    const onTurf = !overCup && inside && y > ground - R / 3;
+    cupCollider.setEnabled(overCup);
+    turf.setEnabled(onTurf);
+    // Let a high jump pass over a tall box where the wall you see is lower.
+    const overWall = !inside || y - R / 3 > ground + course.WALL_HEIGHT;
+    slopedWalls.forEach((c) => c.setEnabled(!overWall));
+    if (!onTurf) return false;
+    normal = course.normalAt(x, s);
+    const length = Math.hypot(normal.z, normal.x, 1 + normal.y);
+    turf.setTranslation({ x, y: ground, z });
+    turf.setRotation({ x: normal.z / length, y: 0, z: -normal.x / length, w: (1 + normal.y) / length });
+    return true;
+  }
+
+  function place(p) {
+    body.setTranslation(p, true);
+    body.setLinvel(zero, true);
+    body.setAngvel(zero, true);
+    body.setLinearDamping(0);
+    sim.position = { ...p };
+    sim.previous = { ...p };
+    slowTime = movingTime = jumpWanted = railRest = 0;
+    leaveRail();
+    sim.grounded = true;
+    sim.state = 'rest';
+  }
+
+  sim.applyTuning = function () {
+    world.gravity = { x: 0, y: -tuning.gravity, z: 0 };
+    bouncy.forEach((c) => c.setRestitution(tuning.wallBounce));
+  };
+
+  // Put the ball at a plan position; the tests use this as well.
+  sim.placeAt = function (x, s) {
+    safe = { x, y: height(x, s) + R, z: -s };
+    place(safe);
+  };
+
+  // Put the moving pieces where they belong at a given time.
+  sim.setTime = function (time) {
+    sim.time = time;
+    for (const { m, body: b } of movers) {
+      const [p, q] = moverPlace(m, time);
+      b.setTranslation(p, true);
+      b.setRotation(q, true);
+    }
+  };
+
+  sim.reset = function () {
+    sim.strokes = 0;
+    sim.events.length = 0;
+    sim.setTime(0);
+    sim.placeAt(course.tee.x, course.tee.s);
+  };
+
+  // dirX/dirZ is a unit vector on the ground, power is 0..1.
+  sim.putt = function (dirX, dirZ, power) {
+    if (sim.state !== 'rest') return false;
+    const speed = tuning.maxSpeed * Math.min(1, Math.max(0, power));
+    safe = { ...sim.position };
+    body.setLinvel({ x: dirX * speed, y: 0, z: dirZ * speed }, true);
+    sim.strokes++;
+    sim.state = 'moving';
+    slowTime = movingTime = 0;
+    sim.events.push({ type: 'putt', strength: power });
+    return true;
+  };
+
+  // Jumping is free. A press just before landing still counts.
+  sim.jump = function () { if (sim.state !== 'sunk') jumpWanted = 0.12; };
+
+  function tryJump() {
+    jumpRest = Math.max(0, jumpRest - DT);
+    if (jumpWanted <= 0) return;
+    jumpWanted -= DT;
+    if (!(sim.grounded || grind) || jumpRest > 0) return;
+    const v = body.linvel();
+    if (grind) endGrind(0.15);
+    body.setLinvel({ x: v.x, y: Math.max(0, v.y) + tuning.jump, z: v.z }, true);
+    jumpWanted = slowTime = 0;
+    jumpRest = 0.2;
+    if (sim.state === 'rest') movingTime = 0;
+    sim.state = 'moving';
+    sim.events.push({ type: 'jump' });
+  }
+
+  // ---- Rails. A ball that drops onto a rail locks to it and slides along.
+  // Rails aren't colliders: a real ball would wobble off such a thin bar.
+  // It also tips, faster the further it has tipped, and the player holds it up.
+  const TIPPING = 5, LEANING = 8, WOBBLE = 1, THROW = 0.06, STEADY = 1;
+  const CATCH_SIDE = 0.28, CATCH_HEIGHT = 0.12, RAIL_DRAG = 0.3;
+  function leaveRail() {
+    grind = null;
+    sim.grinding = false;
+    sim.balance = sim.balanceSpeed = 0;
+    ballCollider.setCollisionGroups(0xffffffff);
+  }
+  function endGrind(rest, fell = false) {
+    sim.events.push({ type: 'grindEnd', distance: grind.distance, fell });
+    lastRide = { time: sim.time, balance: sim.balance };
+    leaveRail();
+    railRest = rest;
+  }
+  // The point and direction at a distance along a rail.
+  function railAt(rail, u) {
+    let i = Math.min(rail.pieces - 1, Math.max(0, Math.floor(u / rail.length * rail.pieces)));
+    while (i > 0 && rail.ends[i] > u) i--;
+    while (i < rail.pieces - 1 && rail.ends[i + 1] < u) i++;
+    const a = rail.line[i], b = rail.line[i + 1], length = rail.ends[i + 1] - rail.ends[i], k = (u - rail.ends[i]) / length;
+    return {
+      x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k + R, z: a.z + (b.z - a.z) * k,
+      dir: { x: (b.x - a.x) / length, y: (b.y - a.y) / length, z: (b.z - a.z) / length },
+    };
+  }
+  function tryCatch(p, v) {
+    const flat = Math.hypot(v.x, v.z);
+    if (flat < 0.5) return;
+    for (const rail of course.rails) {
+      let best = Infinity, near = 0;
+      rail.line.forEach((q, i) => {
+        const d = (p.x - q.x) ** 2 + (p.y - R - q.y) ** 2 + (p.z - q.z) ** 2;
+        if (d < best) { best = d; near = i; }
+      });
+      if (best > 0.15) continue;
+      const q = rail.line[near], dir = railAt(rail, rail.ends[near]).dir;
+      let u = rail.ends[near] + (p.x - q.x) * dir.x + (p.y - R - q.y) * dir.y + (p.z - q.z) * dir.z;
+      if (u < 0 || u > rail.length) continue;
+      const on = railAt(rail, u), along = (v.x * dir.x + v.z * dir.z) / Math.hypot(dir.x, dir.z);
+      const falling = v.y - along * dir.y / Math.hypot(dir.x, dir.z);
+      // Only when coming down on it, and roughly in line with it.
+      if (falling > 0.5 || Math.abs(along) < flat * 0.5) continue;
+      if (Math.hypot(p.x - on.x, p.z - on.z) > CATCH_SIDE || Math.abs(p.y - on.y) > CATCH_HEIGHT) continue;
+      grind = { rail, u, speed: Math.sign(along) * flat, distance: 0, off: { x: p.x - on.x, y: p.y - on.y, z: p.z - on.z } };
+      sim.grinding = true;
+      // Landing off-centre starts you tipping. A quick hop doesn't reset a bad balance.
+      const side = ((p.z - on.z) * dir.x - (p.x - on.x) * dir.z) * Math.sign(along);
+      const fresh = (side < 0 ? -1 : 1) * (0.1 + 0.15 * Math.min(1, Math.abs(side) / CATCH_SIDE));
+      const since = sim.time - lastRide.time;
+      sim.balance = since >= 0 && since < 1 && Math.abs(lastRide.balance) > 0.25 ? lastRide.balance * 0.8 : fresh;
+      sim.balanceSpeed = 0;
+      ballCollider.setCollisionGroups(0);
+      sim.events.push({ type: 'grind' });
+      return;
+    }
+  }
+  function ride() {
+    const { rail } = grind, slope = railAt(rail, grind.u).dir.y;
+    grind.speed -= tuning.gravity * slope * DT;
+    grind.speed -= Math.sign(grind.speed) * Math.min(Math.abs(grind.speed), RAIL_DRAG * DT);
+    grind.u += grind.speed * DT;
+    grind.distance += Math.abs(grind.speed) * DT;
+    movingTime += DT;
+    // Bends throw the ball outward, and harder the faster it goes.
+    const back = railAt(rail, Math.max(0, grind.u - 0.2)).dir, ahead = railAt(rail, Math.min(rail.length, grind.u + 0.2)).dir;
+    const bend = (ahead.x * back.z - ahead.z * back.x) / 0.4 * grind.speed * Math.abs(grind.speed);
+    const wobble = Math.sin(grind.distance * 0.9 + sim.strokes) + 0.7 * Math.sin(sim.time * 3.1);
+    sim.balanceSpeed += (TIPPING * sim.balance + LEANING * sim.lean + WOBBLE * wobble + THROW * bend - STEADY * sim.balanceSpeed) * DT;
+    sim.balance += sim.balanceSpeed * DT;
+    const at = railAt(rail, Math.min(rail.length, Math.max(0, grind.u))), { dir } = at;
+    // Ease onto the middle of the rail after landing beside it.
+    for (const axis of ['x', 'y', 'z']) grind.off[axis] *= 0.92;
+    // Unit vector to the rider's right, for the way the ball is travelling.
+    const way = (Math.sign(grind.speed) || 1) / Math.hypot(dir.x, dir.z), right = { x: -dir.z * way, z: dir.x * way };
+    const shift = sim.balance * 0.05;
+    sim.position = { x: at.x + grind.off.x + right.x * shift, y: at.y + grind.off.y, z: at.z + grind.off.z + right.z * shift };
+    sim.grounded = false;
+    body.setTranslation(sim.position, true);
+    body.setLinvel({ x: dir.x * grind.speed, y: dir.y * grind.speed, z: dir.z * grind.speed }, true);
+    body.setAngvel(zero, true);
+    if (grind.u <= 0 || grind.u >= rail.length) return endGrind(0.25);
+    const stalled = Math.abs(grind.speed) < 0.05 && Math.abs(slope) < 0.05;
+    if (Math.abs(sim.balance) >= 1 || stalled || movingTime > 30) {
+      // Topple off to the side the ball is leaning.
+      const side = sim.balance < 0 ? -1.3 : 1.3, keep = grind.speed * 0.8;
+      body.setLinvel({ x: dir.x * keep + right.x * side, y: 0, z: dir.z * keep + right.z * side }, true);
+      endGrind(0.4, true);
+    }
+  }
+
+  function outOfBounds() {
+    sim.strokes++;
+    place(safe);
+    sim.events.push({ type: 'out' });
+  }
+
+  sim.step = function () {
+    sim.previous = sim.position;
+    sim.time += DT;
+    tryJump();
+    if (sim.state === 'rest' && !movers.length) return;
+
+    for (const { m, body: b } of movers) {
+      const [p, q] = moverPlace(m, sim.time);
+      b.setNextKinematicTranslation(p);
+      b.setNextKinematicRotation(q);
+    }
+    if (grind) {
+      world.step();
+      return ride();
+    }
+    railRest = Math.max(0, railRest - DT);
+    const before = body.linvel();
+    const onTurf = layGround();
+    world.step();
+    const p = body.translation(), v = body.linvel();
+
+    if (sim.state === 'rest') {
+      // Hold still unless a moving piece gave the ball a shove.
+      if (Math.hypot(v.x, v.z) < 0.05) {
+        body.setTranslation(sim.position, true);
+        body.setLinvel(zero, true);
+        return;
+      }
+      sim.state = 'moving';
+      slowTime = movingTime = 0;
+    }
+    sim.position = { x: p.x, y: p.y, z: p.z };
+    movingTime += DT;
+
+    const knock = Math.hypot(v.x - before.x, v.z - before.z);
+    if (knock > 0.8) sim.events.push({ type: 'knock', strength: Math.min(1, knock / 14) });
+    if (sim.state === 'sunk') return;
+
+    const s = -p.z;
+    const gap = (p.y - height(p.x, s)) * normal.y - R;
+    const grounded = sim.grounded = onTurf && gap < 0.02;
+    let speed = Math.hypot(v.x, v.y, v.z);
+    if (grounded) {
+      const drop = tuning.rollDrag * DT;
+      const keep = speed > drop ? (speed - drop) / speed : 0;
+      const nv = { x: v.x * keep, y: v.y * keep, z: v.z * keep };
+      body.setLinvel(nv, true);
+      speed *= keep;
+      // Turn the ball to match its travel, so it visibly rolls.
+      const n = normal;
+      body.setAngvel({
+        x: (n.y * nv.z - n.z * nv.y) / R,
+        y: (n.z * nv.x - n.x * nv.z) / R,
+        z: (n.x * nv.y - n.y * nv.x) / R,
+      }, true);
+    }
+
+    if (p.y < cup.y - R && Math.hypot(p.x - cup.x, s - cup.s) < cup.radius) {
+      sim.state = 'sunk';
+      body.setLinearDamping(4);
+      sim.events.push({ type: 'sunk' });
+      return;
+    }
+    if (p.y < -1.5) return outOfBounds();
+    if (!grounded && railRest === 0) {
+      tryCatch(p, v);
+      if (grind) return;
+    }
+
+    slowTime = speed < 0.03 ? slowTime + DT : 0;
+    if (slowTime > (grounded ? 0.15 : 0.6) || movingTime > 30) {
+      if (!course.inside(p.x, s)) return outOfBounds();
+      body.setLinvel(zero, true);
+      body.setAngvel(zero, true);
+      sim.state = 'rest';
+      sim.events.push({ type: 'rest' });
+    }
+  };
+
+  sim.free = () => world.free();
+  sim.applyTuning();
+  sim.reset();
+  return sim;
+};

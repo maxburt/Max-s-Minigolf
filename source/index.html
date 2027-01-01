@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Max's Minigolf</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+  "rapier": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs"
+} }
+</script>
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<header>
+  <h1>Max's Minigolf</h1>
+  <div id="holes" role="group" aria-label="Choose a hole"></div>
+  <p id="score">
+    <strong id="holeName"></strong>
+    <span>Par <b id="par"></b></span>
+    <span>Strokes <b id="strokes">0</b></span>
+    <span>Best <b id="best">–</b></span>
+  </p>
+</header>
+<nav>
+  <button id="friendsButton" type="button" aria-expanded="false">Play with friends (F)</button>
+  <button id="hatsButton" type="button" aria-expanded="false">Hats (H)</button>
+  <button id="mute" type="button"></button>
+  <button id="tuneButton" type="button" aria-expanded="false">Tune feel (T)</button>
+  <button id="restart" type="button">Restart (R)</button>
+</nav>
+
+<section id="friends" class="panel" aria-label="Play with friends" hidden>
+  <label>Your name <input id="playerName" type="text" maxlength="14" autocomplete="off" spellcheck="false"></label>
+  <div id="offline">
+    <button id="host" type="button">Start a game</button>
+    <form id="joinForm">
+      <label>Or join with a friend's code <input id="joinCode" type="text" maxlength="8" autocomplete="off" spellcheck="false"></label>
+      <button type="submit">Join</button>
+    </form>
+  </div>
+  <div id="connected" hidden>
+    <p>Room code</p>
+    <p id="roomCode"></p>
+    <p id="roomHelp"></p>
+    <button id="copyCode" type="button">Copy invite</button>
+    <button id="leave" type="button" class="quiet">Leave game</button>
+  </div>
+  <p id="friendsStatus" role="status"></p>
+  <p id="version"></p>
+</section>
+<section id="hats" class="panel" aria-label="Hats" hidden></section>
+<section id="tuning" class="panel" aria-label="Tune feel" hidden>
+  <div id="sliders"></div>
+  <button id="defaults" type="button">Back to defaults</button>
+</section>
+
+<table id="players" aria-label="Players" hidden>
+  <thead><tr><th>Player</th><th>This hole</th><th>Total</th></tr></thead>
+  <tbody></tbody>
+</table>
+
+<section id="chat" aria-label="Chat" hidden>
+  <div id="chatLog" role="log"></div>
+  <form id="chatForm"><input id="chatText" type="text" maxlength="200" placeholder="Press Enter to chat" aria-label="Chat message" autocomplete="off"></form>
+</section>
+
+<p id="hint"></p>
+<button id="jump" type="button">Jump</button>
+<div id="power" hidden><div id="powerFill"></div></div>
+<div id="balance" hidden><b>A</b><div><i id="balanceNeedle"></i></div><b>D</b></div>
+<div id="toast" role="status"></div>
+
+<section id="result" hidden>
+  <h2 id="resultTitle"></h2>
+  <p id="resultText"></p>
+  <p id="roundText" hidden></p>
+  <p id="waiting" hidden></p>
+  <button id="next" type="button">Next hole</button>
+  <button id="again" type="button" class="quiet">Play again</button>
+</section>
+<p id="loading">Loading…</p>
+
+<script src="js/holes.js"></script>
+<script src="js/course.js"></script>
+<script src="js/physics.js"></script>
+<script src="js/hats.js"></script>
+<script src="js/sound.js"></script>
+<script src="js/online.js"></script>
+<script src="js/view.js"></script>
+<script src="js/main.js"></script>
+<script type="module">
+  try {
+    const THREE = await import('three');
+    const { default: RAPIER } = await import('rapier');
+    await RAPIER.init();
+    Golf.start(THREE, RAPIER);
+  } catch (error) {
+    console.error(error);
+    document.getElementById('loading').textContent =
+      'The game could not start. It needs an internet connection to load its 3D and physics libraries. (' + error.message + ')';
+  }
+</script>
+</body>
+</html>

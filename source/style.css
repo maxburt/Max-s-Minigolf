@@ -1,0 +1,86 @@
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #4a4676; color: #fff6e6;
+  font: 16px/1.4 "Trebuchet MS", "Segoe UI", sans-serif; }
+p, h1, h2 { margin: 0; }
+#scene { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+header, nav, .panel, #result, #hint, #toast, #jump { position: fixed; }
+header, .panel, #hint, #toast, #result { background: rgba(42, 36, 68, .82); border-radius: 12px; }
+header { top: 16px; left: 16px; display: grid; gap: 6px; padding: 12px 16px; }
+h1 { font-size: 22px; line-height: 1.2; color: #ffd27a; }
+#holes { display: flex; gap: 5px; }
+#holes button { width: 30px; padding: 4px 0; }
+#score { display: flex; flex-wrap: wrap; gap: 2px 16px; }
+#score strong { width: 100%; }
+#score b { font-variant-numeric: tabular-nums; }
+nav { top: 16px; right: 16px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+button { font: inherit; color: #2a2444; background: #ffd27a; border: 0; border-radius: 10px; padding: 9px 14px; cursor: pointer; }
+button:hover { background: #ffe0a0; }
+button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+#holes button, #hats button, .quiet { color: #fff6e6; background: #5a5088; }
+#holes button:hover, #hats button:hover, .quiet:hover { background: #6d62a0; }
+#holes button[aria-pressed=true], #hats button[aria-pressed=true] { color: #2a2444; background: #ffd27a; }
+.panel { z-index: 1; top: 70px; right: 16px; width: 310px; max-width: calc(100vw - 32px); padding: 14px 16px; }
+#hats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#tuning label { display: grid; grid-template-columns: 92px 1fr 38px; gap: 8px; align-items: center; margin-bottom: 10px; }
+#tuning input { width: 100%; accent-color: #ffd27a; }
+#tuning output { text-align: right; }
+input[type=text] { font: inherit; width: 100%; margin-top: 4px; padding: 8px 10px; color: #2a2444; background: #fff6e6; border: 0; border-radius: 8px; }
+button:disabled { opacity: .55; cursor: default; }
+#friends, #friends form, #offline, #connected { display: grid; gap: 12px; }
+#joinCode { text-transform: uppercase; }
+#roomCode { font-size: 32px; line-height: 1; letter-spacing: 4px; color: #ffd27a; user-select: text; }
+#connected p:first-child { margin-bottom: -8px; }
+#version { font-size: 13px; color: #cfc6e0; }
+#friendsStatus:empty { display: none; }
+#players { position: fixed; left: 16px; bottom: 16px; padding: 8px 10px; border-radius: 12px; background: rgba(42, 36, 68, .82); pointer-events: none; }
+#players th { font-size: 13px; font-weight: 400; text-align: right; }
+#players td { text-align: right; font-variant-numeric: tabular-nums; }
+#players th, #players td { padding: 1px 6px; }
+#players th:first-child, #players td:first-child { text-align: left; }
+#players i { display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%; }
+#hint { left: 50%; bottom: 20px; transform: translateX(-50%); padding: 10px 16px; width: max-content;
+  max-width: calc(100vw - 32px); text-align: center; pointer-events: none; transition: opacity .4s; }
+#hint.off { opacity: 0; }
+#jump { display: none; right: 16px; bottom: 130px; padding: 18px 22px; }
+#power { position: fixed; left: 50%; bottom: 84px; width: 240px; height: 14px; transform: translateX(-50%);
+  border-radius: 7px; background: rgba(42, 36, 68, .82); overflow: hidden; pointer-events: none; }
+#powerFill { height: 100%; background: linear-gradient(90deg, #ffe9b8, #ff5a45) 0 / 240px 100%; }
+#balance { position: fixed; left: 50%; top: 32%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
+  padding: 8px 14px; border-radius: 12px; background: rgba(42, 36, 68, .82); pointer-events: none; }
+#balance div { position: relative; width: 200px; height: 12px; border-radius: 6px;
+  background: linear-gradient(90deg, #ff5a45, #ffd27a 30%, #7fd6a0 45% 55%, #ffd27a 70%, #ff5a45); }
+#balance i { position: absolute; top: -5px; width: 6px; height: 22px; margin-left: -3px; border-radius: 3px; background: #fff; }
+#balance.risky b { color: #ff9a8a; }
+#toast { left: 50%; top: 24%; transform: translateX(-50%); padding: 10px 18px; opacity: 0; transition: opacity .3s; pointer-events: none; }
+#toast.on { opacity: 1; }
+#result { left: 50%; top: 42%; transform: translate(-50%, -50%); padding: 24px 36px; text-align: center; }
+#result h2 { font-size: 34px; }
+/* Online the panel sits low, so you can watch the others finish. */
+.online #result { top: auto; bottom: 16px; transform: translateX(-50%); padding: 14px 28px; width: max-content; max-width: calc(100vw - 32px); }
+.online #result h2 { font-size: 24px; }
+.online #hint { max-width: max(260px, calc(100vw - 680px)); }
+/* Chat lines fade after a while, and all come back while you type. */
+#chat { position: fixed; right: 16px; bottom: 16px; width: 300px; pointer-events: none; }
+#chatText { pointer-events: auto; margin: 0; color: #fff6e6; background: rgba(42, 36, 68, .82); }
+#chatText::placeholder { color: #cfc6e0; }
+#chatText:focus { outline: 2px solid #ffd27a; }
+#chatLog { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-height: 190px; margin-bottom: 8px; overflow: hidden; }
+#chat:focus-within #chatLog { overflow-y: auto; pointer-events: auto; }
+#chatLog p { flex: none; max-width: 100%; padding: 4px 10px; border-radius: 10px; background: rgba(42, 36, 68, .82); overflow-wrap: anywhere; }
+#chatLog p.old { display: none; }
+#chat:focus-within p.old { display: block; }
+#result button { margin: 16px 4px 0; }
+#loading { position: fixed; inset: 45% 20px auto; text-align: center; }
+@media (pointer: coarse) { #jump { display: block; } }
+@media (max-width: 860px) {
+  nav { top: 156px; left: 16px; right: 16px; justify-content: flex-start; }
+  nav button { padding: 6px 10px; font-size: 14px; }
+  .panel { top: 246px; }
+  .online #players { bottom: 250px; }
+  .online #hint, .online #result { bottom: 70px; }
+  .online #hint { max-width: calc(100vw - 32px); }
+  #chat { left: 16px; width: auto; }
+  #chatLog { max-height: 96px; max-width: calc(100% - 110px); }
+  .panel:not([hidden]) ~ #players { display: none; }
+}
