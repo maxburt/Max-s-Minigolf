@@ -164,6 +164,8 @@ Golf.start = function (THREE, RAPIER) {
     if (drag?.mode === 'aim') return;
     sim.jump();
   }
+  // Letting go early makes a smaller jump.
+  const endJump = () => sim?.endJump();
   canvas.addEventListener('pointerdown', (e) => {
     sound.wake();
     if (e.button === 2 && drag?.mode === 'aim') return cancelAim();
@@ -233,8 +235,11 @@ Golf.start = function (THREE, RAPIER) {
   // Keys held down, for balancing on a rail.
   const held = new Set();
   let touchLean = 0;
-  addEventListener('keyup', (e) => held.delete(e.key.toLowerCase()));
-  addEventListener('blur', () => held.clear());
+  addEventListener('keyup', (e) => {
+    held.delete(e.key.toLowerCase());
+    if (e.code === 'Space') endJump();
+  });
+  addEventListener('blur', () => { held.clear(); endJump(); });
   addEventListener('keydown', (e) => {
     if (editing) return editor.key(e);
     if (e.ctrlKey || e.metaKey || e.altKey || e.target.matches('select, [type=text]')) return;
@@ -261,7 +266,13 @@ Golf.start = function (THREE, RAPIER) {
   $('hatsButton').addEventListener('click', () => togglePanel('hats'));
   $('tuneButton').addEventListener('click', () => togglePanel('tuning'));
   $('mute').addEventListener('click', toggleMute);
-  $('jump').addEventListener('pointerdown', jump);
+  $('jump').addEventListener('pointerdown', (e) => {
+    // Hear the finger lift even if it slides off the button.
+    $('jump').setPointerCapture(e.pointerId);
+    jump();
+  });
+  for (const type of ['pointerup', 'pointercancel']) $('jump').addEventListener(type, endJump);
+  $('jump').addEventListener('contextmenu', (e) => e.preventDefault());
 
   // ---- Hats
   const hatButtons = Golf.HATS.map(([id, label]) => {

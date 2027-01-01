@@ -8,7 +8,7 @@ Golf.DEFAULT_TUNING = {
   rollDrag: 1.7,     // how quickly the turf slows the ball
   wallBounce: 0.75,  // speed kept after hitting a wall
   gravity: 18,       // higher than 9.81 because the ball is drawn oversized
-  jump: 4.2,         // upward speed of a jump
+  jump: 4.2,         // upward speed of a full jump
 };
 
 Golf.createSim = function (RAPIER, course, tuning) {
@@ -94,6 +94,9 @@ Golf.createSim = function (RAPIER, course, tuning) {
     events: [],
   };
   let safe, slowTime = 0, movingTime = 0, jumpWanted = 0, jumpRest = 0;
+  // Letting go early cuts a jump short. rising is the time since it began, or null.
+  const SHORTEST_JUMP = 0.03, CUT_SPEED = 0.6;
+  let held = false, rising = null;
   let normal = { x: 0, y: 1, z: 0 }, floor = course.floors[0];
   let grind = null, railRest = 0, lastRide = { time: -9, balance: 0 };
 
@@ -154,6 +157,7 @@ Golf.createSim = function (RAPIER, course, tuning) {
     sim.position = { ...p };
     sim.previous = { ...p };
     slowTime = movingTime = jumpWanted = railRest = 0;
+    rising = null;
     leaveRail();
     sim.grounded = true;
     sim.state = 'rest';
@@ -201,7 +205,20 @@ Golf.createSim = function (RAPIER, course, tuning) {
   };
 
   // Jumping is free. A press just before landing still counts.
-  sim.jump = function () { if (sim.state !== 'sunk') jumpWanted = 0.12; };
+  // It goes to full height unless endJump is called on the way up.
+  sim.jump = function () { if (sim.state !== 'sunk') { jumpWanted = 0.12; held = true; } };
+  sim.endJump = function () { held = false; };
+
+  function rise() {
+    if (rising === null) return;
+    const v = body.linvel();
+    rising += DT;
+    if (grind || v.y <= CUT_SPEED) rising = null;
+    else if (!held && rising > SHORTEST_JUMP) {
+      body.setLinvel({ x: v.x, y: CUT_SPEED, z: v.z }, true);
+      rising = null;
+    }
+  }
 
   function tryJump() {
     jumpRest = Math.max(0, jumpRest - DT);
@@ -213,6 +230,7 @@ Golf.createSim = function (RAPIER, course, tuning) {
     body.setLinvel({ x: v.x, y: Math.max(0, v.y) + tuning.jump, z: v.z }, true);
     jumpWanted = slowTime = 0;
     jumpRest = 0.2;
+    rising = 0;
     if (sim.state === 'rest') movingTime = 0;
     sim.state = 'moving';
     sim.events.push({ type: 'jump' });
@@ -320,6 +338,7 @@ Golf.createSim = function (RAPIER, course, tuning) {
   sim.step = function () {
     sim.previous = sim.position;
     sim.time += DT;
+    rise();
     tryJump();
     if (sim.state === 'rest' && !movers.length) return;
 

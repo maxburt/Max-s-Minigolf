@@ -7,7 +7,7 @@ A minigolf game for the browser, with nine holes, hats, jumping and rail grindin
 To play from these files, double-click `index.html`. It needs an internet connection, because the libraries load from a CDN. Nothing has to be installed.
 
 - **Putt:** drag back from the ball and let go. Right-click or Esc cancels.
-- **Jump:** Space. It doesn't cost a stroke.
+- **Jump:** Space. A tap is a small jump, and holding it jumps higher. It doesn't cost a stroke.
 - **Grind:** jump onto a rail to slide along it. Hold **A** or **D** to keep your balance (on a touch screen, hold the left or right side). Space hops off. Every hole has a normal way round, and at least one rail shortcut hidden in a pocket off the road. Rails only show up when your ball is near them.
 - **Look around:** drag anywhere else. Scroll to zoom.
 - **F** play with friends, **E** level editor, **H** hats, **M** sound on or off, **R** restart the hole, **T** sliders for the ball's feel.

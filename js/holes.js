@@ -164,7 +164,7 @@ window.Golf = window.Golf || {};
   Golf.HOLES = [
     {
       name: 'Lantern Bend', par: 6,
-      hint: 'Drag back from the ball and let go to putt. Space jumps. Every hole hides a rail somewhere off the road. Jump on, and balance with A and D.',
+      hint: 'Drag back from the ball and let go to putt. Space jumps, and holding it jumps higher. Every hole hides a rail somewhere off the road. Jump on, and balance with A and D.',
       path: [[0, -1.5], [0, 14], [12, 14], [12, 2], [22, 2], [22, 24], [10, 24]],
       humps: [[0, 5, 9, 0.45], [4, 14.5, 18, 0.4]],
       wide: [[4, 5, 13, 2.6]],
@@ -177,7 +177,7 @@ window.Golf = window.Golf || {};
     },
     {
       name: 'Skipping Stones', par: 7,
-      hint: 'Press Space while the ball rolls to jump the gaps. There are seven of them.',
+      hint: 'Hold Space while the ball rolls to jump the gaps. There are seven of them.',
       path: [[0, -1.5], [0, 18], [-12, 18], [-12, 34], [6, 34], [6, 24], [16, 24]],
       gaps: [[0, 7.5, 8.9], [0, 11.5, 12.9], [1, 7.4, 8.8], [2, 5, 6.4], [2, 9, 10.4], [3, 7, 8.4], [5, 3.5, 4.9]],
       objects: [['post', 1, 6.6, 0.9, 0.3], ['post', 3, 12, 0, 0.3]],

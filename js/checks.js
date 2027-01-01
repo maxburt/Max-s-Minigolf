@@ -107,6 +107,22 @@ Golf.runChecks = async function (THREE, RAPIER) {
   await check('A jump clears a wall, lands, and cannot be doubled in the air', peak > 0.37 && peak < 0.6 && jumps === 1 && sim.state === 'rest' && sim.strokes === 0,
     `peak ${f(peak)}, wall ${course.WALL_HEIGHT}, ${jumps} jump`);
 
+  // How high a jump goes when the key is let go after this many seconds.
+  const jumpFor = (hold) => {
+    sim.reset();
+    sim.jump();
+    let top = 0;
+    for (let i = 0; i < 240; i++) {
+      if (i === Math.round(hold / sim.DT)) sim.endJump();
+      sim.step();
+      top = Math.max(top, sim.position.y - R);
+    }
+    return top;
+  };
+  const tops = [0, 0.05, 0.08, 0.12, 0.16, 0.2, 1].map(jumpFor);
+  await check('A tap is a small jump, and holding jumps higher up to the full height', tops[0] > 0.1 && tops[0] < 0.25 && tops.every((t, i) => !i || t >= tops[i - 1] - 0.001) && Math.abs(tops.at(-1) - peak) < 0.001,
+    tops.map(f).join(' '));
+
   // ---- Rails
   const hole = (name) => Golf.HOLES.find((h) => h.name === name);
   const kinds = () => sim.events.map((e) => e.type);
