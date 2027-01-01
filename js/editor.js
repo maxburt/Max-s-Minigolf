@@ -171,10 +171,22 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     const off = (v, mid, size) => Math.abs(v - mid) > size * look.scale / 2 - 0.5;
     if ([out(p), out(q)].some(([x, s]) => off(x, look.x, room.clientWidth) || off(s, look.s, room.clientHeight))) fit();
   }
-  // A bridge between two walls. It slopes if they are at different heights.
+  // A floor across the ends of two walls that face the same way, like the tips of a U.
+  // Returns null if the walls are not side by side.
+  function across([p, q], [u, v]) {
+    const d = [q[0] - p[0], q[1] - p[1]], e = [v[0] - u[0], v[1] - u[1]], size = Math.hypot(...d), other = Math.hypot(...e);
+    if ((d[0] * e[0] + d[1] * e[1]) / size / other < 0.7) return null;
+    const way = [d[0] / size + e[0] / other, d[1] / size + e[1] / other], long = Math.hypot(...way), n = [way[1] / long, -way[0] / long];
+    const along = ([x, s]) => x * -n[1] + s * n[0], ahead = ([x, s]) => x * n[0] + s * n[1];
+    if (along(p) > along(u)) [p, q, u, v] = [u, v, p, q];
+    if (along(q) > along(u) - 0.1) return null;
+    const far = Math.max(...[p, q, u, v].map(ahead)) + 3, out = (c) => [snap(c[0] + n[0] * (far - ahead(c))), snap(c[1] + n[1] * (far - ahead(c)))];
+    return [[...v], [...u], [...q], [...p], out(p), out(v)];
+  }
+  // A bridge between two walls, which can be on the same platform. It slopes if they are at different heights.
   function connect(a, i, b, j) {
     const ends = (n, k) => { const { outline } = level.areas[n]; return [outline[k], outline[(k + 1) % outline.length]]; };
-    if (a === b) return toast('Choose a wall on another platform.');
+    if (a === b && i === j) return toast('Choose a different wall to connect it to.');
     if (L.partner(level, a, i) || L.partner(level, b, j)) return toast('One of those walls is already joined to a platform.');
     const [p, q] = ends(a, i), [u, v] = ends(b, j), from = middle([p, q]), to = middle([u, v]);
     const faces = ([c, d], [x, s], [tx, ts]) => (d[1] - c[1]) * (tx - x) - (d[0] - c[0]) * (ts - s) > 0;
@@ -185,8 +197,23 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     });
     next.areas[a].open.push(i);
     next.areas[b].open.push(j);
-    const shape = { ...next, areas: [next.areas.at(-1)], tee: null };
-    if (!faces([p, q], from, to) || !faces([u, v], to, from) || L.badShape(shape)) return toast('Those two walls need to face each other, with some space in between.');
+    const added = next.areas.at(-1), lies = () => !L.badShape({ ...next, areas: [added] });
+    if (!faces([p, q], from, to) || !faces([u, v], to, from) || !lies()) {
+      const outline = across([p, q], [u, v]);
+      if (!outline) return toast('Those two walls need to face each other, or be side by side, with some space in between.');
+      if (![p, q].every((c) => Math.abs(all[a](...c) - low) < 0.05) || ![u, v].every((c) => Math.abs(all[b](...c) - low) < 0.05)) return toast('Walls side by side can only be connected at the same height.');
+      Object.assign(added, { outline, ramp: null });
+      if (!lies()) return toast('There is no room to connect those two walls.');
+    }
+    if (next.areas.some((area) => area !== added && [a, b].includes(next.areas.indexOf(area)) && L.meet(added, area).overlap)) return toast('Something is in the way between those two walls.');
+    // Where a side of the new floor lies against the platform, as at the bottom of a U, there is no wall in between.
+    const now = heightsNow(L.settle(next)), last = next.areas.length - 1;
+    added.outline.forEach((c, k) => {
+      const other = L.partner(next, last, k);
+      if (!other || added.open.includes(k) || ![c, added.outline[(k + 1) % added.outline.length]].every((r) => Math.abs(now[last](...r) - now[other[0]](...r)) < 0.05)) return;
+      added.open.push(k);
+      if (!next.areas[other[0]].open.includes(other[1])) next.areas[other[0]].open.push(other[1]);
+    });
     level = next;
     select({ kind: 'area', a: level.areas.length - 1 });
     update();
@@ -213,12 +240,15 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
         i--;
       }
     };
+    // A wall that was already shared stays as it is.
+    const kept = level.areas[a].outline.flatMap((_, i) => L.partner(level, a, i)?.[0] === b ? [wall(a, i)] : []);
     split(a, b);
     split(b, a);
     let joined = false;
     level.areas[a].outline.forEach((_, i) => {
       if (L.partner(level, a, i)?.[0] !== b) return;
       const [p, q] = wall(a, i);
+      if (kept.some(([u, v]) => L.same(u, p) && L.same(v, q))) return;
       if (![p, q].every((r) => Math.abs(all[a](...r) - all[b](...r)) < 0.05)) return;
       setWall(a, i, false);
       joined = true;
@@ -237,9 +267,19 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
         const a = now(id), b = now(other);
         if (a < 0 || a === b) continue;
         const { overlap, shared } = L.meet(level.areas[a], level.areas[b]), touched = before(id, other).shared > 0.05;
+        // How much they touch beyond the walls they already share.
+        const shares = level.areas[a].outline.reduce((sum, p, i) => {
+          const q = level.areas[a].outline[(i + 1) % level.areas[a].outline.length];
+          return L.partner(level, a, i)?.[0] === b ? sum + Math.hypot(q[0] - p[0], q[1] - p[1]) : sum;
+        }, 0);
+        const canJoin = !overlap && shared - shares > 0.3 && !L.isBridge(level.areas[a]) && !L.isBridge(level.areas[b]);
         if (L.sameSurface(level, a, b) && (overlap || (shared > 0.3 && !touched))) {
           const wasSelected = [a, b].includes(selected?.a);
-          if (!L.merge(level, a, b)) { hole = true; continue; }
+          // Around a hole they stay two platforms, but the wall between them can go.
+          if (!L.merge(level, a, b)) {
+            if (canJoin && joinWalls(a, b)) joined = true; else hole = true;
+            continue;
+          }
           // What was moved goes on as the other platform.
           const into = now(other);
           level.areas[into].id = id;
@@ -249,12 +289,12 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
           merged = again = true;
           break;
         }
-        if (!overlap && shared > 0.3 && !touched && !L.isBridge(level.areas[a]) && !L.isBridge(level.areas[b]) && joinWalls(a, b)) joined = true;
+        if (canJoin && joinWalls(a, b)) joined = true;
       }
     }
     if (merged) toast('Merged into one platform. To put one above another, give it a height first.');
     else if (joined) toast('Joined the platforms');
-    else if (hole) toast('These can’t merge, because that would leave a hole in the middle.');
+    else if (hole) toast('These can’t merge, because that would leave a hole in the middle. Put them wall to wall to join them.');
   }
   function removeArea(a) {
     level.areas[a].outline.forEach((_, i) => { if (L.partner(level, a, i)) setWall(a, i, true); });
@@ -705,7 +745,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
       return show('Edge', make('label', { className: 'check' }, box, 'Wall here'),
         note(joined ? 'Two platforms meet here. Without a wall, the ball rolls across.' : 'Without a wall, the ball can fall off here.'),
         row(button('Add a corner', () => { addCorner(a, i); update(); }), ...(joined ? [] : [button('Extend from here', () => { extend(a, i); update(); }),
-          button('Connect to a platform', () => { linking = { a, i }; refresh(); })])),
+          button('Connect to a wall', () => { linking = { a, i }; refresh(); })])),
         ...(joined ? [] : [note('Connect makes a bridge to a wall of another platform. It becomes a ramp if their heights differ.')]));
     }
     if (kind === 'object') {
@@ -756,7 +796,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
   function refresh() {
     planStale = courseStale = true;
     trouble = L.problem(level);
-    const doing = linking ? 'Click the wall to connect it to, on another platform. Esc cancels.' : adding ? 'Click on the plan to put it there. Esc cancels.' : null;
+    const doing = linking ? 'Click the wall to connect it to, on this platform or another. Esc cancels.' : adding ? 'Click on the plan to put it there. Esc cancels.' : null;
     const warning = trouble || doing || drag ? null : L.notice(level);
     $('editorHelp').textContent = trouble ?? doing ?? warning ?? 'Drag things to move them. Drag the floor to look around, and scroll to zoom. Drag platforms into each other to merge them. Click a wall, corner or floor to change it. Double-click a wall to add a corner.';
     $('editorHelp').classList.toggle('trouble', !!trouble);
