@@ -230,6 +230,31 @@ Golf.runChecks = async function (THREE, RAPIER) {
     }
   }
   await check('Jumping under a low deck does not go through it', highest + R <= 0.8 - course.SLAB + 0.03, `top of the ball at ${f(highest + R)}, underside at ${f(0.8 - course.SLAB)}`);
+  // ---- Hills, tunnels and tall walls from the level editor
+  const built = (parts) => Golf.levels.toHole(Golf.levels.settle({ ...Golf.levels.blank(), cup: [2, 16, 1], areas: [box(1, -3, -1.5, 3, 18, [])], ...parts }));
+  load(built({ hills: [{ x: 0, s: 5, r: 2, h: 0.6, on: 1 }] }));
+  r = play(0, 9.7, false);
+  const over = r;
+  sim.reset();
+  r = play(0, 5, false);
+  await check('A firm putt goes over a hill, and a weak one rolls back', !over.out && over.s > 7 && over.top > 0.6 && r.s < 3, `reached ${f(over.s)} and ${f(r.s)}`);
+  load(built({ tunnels: [{ x: 0, s: 5, wide: 1, long: 3, yaw: 0, on: 1 }] }));
+  sim.putt(0, -1, 0.6);
+  let roof = 0;
+  for (let i = 0; i < 180; i++) { if (i % 20 === 0) sim.jump(); sim.step(); if (-sim.position.z > 4 && -sim.position.z < 6) roof = Math.max(roof, sim.position.y + R); }
+  const through = -sim.position.z;
+  sim.reset();
+  sim.placeAt(0.6, 0);
+  r = play(0, 4, false);
+  await check('A ball goes through a tunnel, but not through its walls or roof', through > 7 && roof < Golf.TUNNEL.room + 0.02 && r.s < 3.5, `reached ${f(through)}, top ${f(roof)}, wall stopped it at ${f(r.s)}`);
+  const leaves = (tall) => {
+    load(built({ cup: [1, 1, 1], areas: [{ ...box(1, -1.5, -1.5, 1.5, 3.5, []), tall }] }));
+    sim.putt(0, -1, 0.7);
+    for (let i = 0; i < 200 && !sim.events.some((e) => e.type === 'out'); i++) { if (-sim.position.z > 2.1) sim.jump(); sim.step(); }
+    return sim.events.some((e) => e.type === 'out');
+  };
+  await check('A jump clears a usual wall, but not a tall one', leaves([]) && !leaves([[2, 1.5]]), 'tall one 1.5 m');
+
   load(stacked(1.5));
   let strays = 0, left2 = 0;
   for (let i = 0; i < 200; i++) {

@@ -9,10 +9,15 @@
 // lift: how far it is raised, or lowered if it is below zero. flat: it ignores the hills of the copied hole.
 // ramp: { from, to, rise }, a slope that starts at wall from. With a to, it is a bridge: it
 //       ends at wall to, and its heights follow the platforms it joins there.
+// tall: [wall, height] for every wall that is not the usual height.
+//
+// hills:   { x, s, r, h }, a round bump in the turf, or a crater if h is below zero.
+// tunnels: { x, s, wide, long, yaw }, the room inside, and how far it is turned, in degrees.
 window.Golf = window.Golf || {};
 
 Golf.createLevels = function () {
   const MAX_SIZE = 60; // metres
+  const USUAL = 0.35;  // the height of a wall, as in course.js
   const same = (a, b) => Math.abs(a[0] - b[0]) < 0.01 && Math.abs(a[1] - b[1]) < 0.01;
   const copy = (v) => JSON.parse(JSON.stringify(v));
   const ease = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
@@ -22,8 +27,8 @@ Golf.createLevels = function () {
     return {
       format: 1, name: 'My level', par: 3, hint: '', colors: { turf: ['#3d9a80', '#46a58a'], wood: 0xd96f57 },
       tee: [0, 0], cup: [0, 10.5], ground: { path: [[0, -1.5], [0, 12]], base: 0, slopes: [], humps: [], bowl: null },
-      areas: [{ id: 1, outline: [[-1.5, -1.5], [1.5, -1.5], [1.5, 12], [-1.5, 12]], open: [], lift: 0, flat: true, ramp: null }],
-      objects: [], blocks: [], movers: [], rails: [],
+      areas: [{ id: 1, outline: [[-1.5, -1.5], [1.5, -1.5], [1.5, 12], [-1.5, 12]], open: [], tall: [], lift: 0, flat: true, ramp: null }],
+      objects: [], blocks: [], movers: [], rails: [], hills: [], tunnels: [],
     };
   }
 
@@ -73,10 +78,21 @@ Golf.createLevels = function () {
     const far = Math.max(0.1, ...outline.map((p) => from(...p)));
     return (x, s) => ramp.rise * ease(from(x, s) / far);
   }
+  // Everything that stands on a platform, apart from the tee and the cup.
+  const things = (level) => [level.objects, level.blocks, level.movers, level.hills, level.tunnels].flat();
+  // The hills on a platform. One near its edge carries on over the next platform, if that is at the same height.
+  const hillsOn = (level, a) => level.hills.filter(({ on }) => {
+    const b = level.areas.findIndex((area) => area.id === on);
+    return b === a || (b >= 0 && sameSurface(level, a, b));
+  });
   // A height formula for every platform.
   function heights(level, ground = heightOf(level)) {
-    return level.areas.map((area) => {
-      const slope = slopeOf(area);
+    return level.areas.map((area, a) => {
+      const plain = slopeOf(area), hills = hillsOn(level, a);
+      const slope = !hills.length ? plain : (x, s) => hills.reduce((sum, { x: hx, s: hs, r, h }) => {
+        const d = Math.hypot(x - hx, s - hs) / r;
+        return d < 1 ? sum + h * (1 + Math.cos(Math.PI * d)) / 2 : sum;
+      }, plain(x, s));
       return area.flat ? (x, s) => area.lift + slope(x, s) : (x, s) => ground(x, s) + area.lift + slope(x, s);
     });
   }
@@ -128,12 +144,16 @@ Golf.createLevels = function () {
       return best ?? (now >= 0 ? on : level.areas[0]?.id ?? 1);
     };
     for (const k of ['tee', 'cup']) level[k] = [level[k][0], level[k][1], seat(level[k][2], level[k][0], level[k][1])];
-    for (const o of [...level.objects, ...level.blocks, ...level.movers]) o.on = seat(o.on, o.x, o.s);
+    for (const o of things(level)) o.on = seat(o.on, o.x, o.s);
     return level;
   }
   // Something worth knowing that doesn't stop the level from working, or null.
   function notice(level) {
     const all = heights(level), boxes = level.areas.map((a) => bounds({ areas: [a] }));
+    if (level.hills.length) {
+      const [x, s, on] = level.cup, height = all[indexOn(level, on)], rim = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => height(x + Math.cos(k * 0.785) * 0.4, s + Math.sin(k * 0.785) * 0.4));
+      if (Math.max(...rim) - Math.min(...rim) > 0.08) return 'The cup is on the side of a hill. Move it to flatter ground.';
+    }
     for (const area of level.areas) {
       if (!area.ramp) continue;
       const [p, q] = wallOf(area, area.ramp.from), size = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
@@ -181,13 +201,13 @@ Golf.createLevels = function () {
     hole.height = heightOf(level);
     // A level that is all on its own ground needs only one floor, like the original holes.
     const { slopes, humps, bowl, base } = level.ground, plain = !slopes.length && !humps.length && !bowl && !base;
-    if (level.areas.some((a) => a.lift || a.ramp || (a.flat && !plain))) {
+    if (level.hills.length || level.areas.some((a) => a.lift || a.ramp || a.tall?.length || (a.flat && !plain))) {
       const all = heights(level, hole.height);
-      hole.floors = all.map((height, i) => ({ height, raised: !!(level.areas[i].lift || level.areas[i].ramp) || overAnother(level, all, i) }));
+      hole.floors = all.map((height, i) => ({ height, raised: !!(level.areas[i].lift || level.areas[i].ramp) || overAnother(level, all, i) || hillsOn(level, i).some(({ h }) => h < -0.1) }));
     }
     const on = (v) => hole.floors ? indexOn(level, v) : undefined;
     for (const k of ['tee', 'cup']) hole[k][2] = on(hole[k][2]);
-    for (const o of [...hole.objects, ...hole.blocks, ...hole.movers]) o.on = on(o.on);
+    for (const o of things(hole)) o.on = on(o.on);
     for (const [index, area] of hole.areas.entries()) area.outline.forEach((a, i) => {
       const b = area.outline[(i + 1) % area.outline.length], size = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (area.open.includes(i) || size < 3) return;
@@ -238,13 +258,21 @@ Golf.createLevels = function () {
     }));
     return least;
   }
+  // ---- What is at each wall: true if it is open, its height if that is special, and false if it is a usual wall.
+  const wallsOf = ({ outline, open, tall = [] }) => outline.map((_, i) => open.includes(i) || (tall.find(([k]) => k === i)?.[1] ?? false));
+  const setWalls = (area, walls) => Object.assign(area, {
+    open: walls.flatMap((w, i) => w === true ? [i] : []), tall: walls.flatMap((w, i) => typeof w === 'number' ? [[i, w]] : []),
+  });
+  // One wall out of two: open only if both are, and as high as the higher one.
+  const oneWall = (u, v) => u === true ? v : v === true ? u : Math.max(u || USUAL, v || USUAL) === USUAL ? false : Math.max(u || USUAL, v || USUAL);
+
   // ---- Merging platforms
   // How two platforms meet, seen from above: whether they overlap, how many metres of wall
   // they share, and the outline around both. That is null if it would have a hole in it.
   function meet(a, b, keep = () => false) {
     const pool = [], close = 0.005;
     const point = (p) => { let q = pool.find((o) => Math.hypot(o[0] - p[0], o[1] - p[1]) < close); if (!q) pool.push(q = [tidy(p[0]), tidy(p[1])]); return q; };
-    const walls = ({ outline, open }) => outline.map((p, i) => ({ p: point(p), q: point(outline[(i + 1) % outline.length]), open: open.includes(i) }));
+    const walls = (area) => wallsOf(area).map((open, i) => ({ p: point(area.outline[i]), q: point(area.outline[(i + 1) % area.outline.length]), open }));
     const A = walls(a), B = walls(b);
     // How far along a wall a point lies on it, from 0 to 1, or -1 if it isn't on it.
     const along = ({ p, q }, r) => {
@@ -274,7 +302,7 @@ Golf.createLevels = function () {
       const facing = (on.q[0] - on.p[0]) * (w.q[0] - w.p[0]) + (on.q[1] - on.p[1]) * (w.q[1] - w.p[1]) < 0;
       if (facing) { if (first) shared += size; return []; }
       overlap = true;
-      return first ? [{ ...w, open: w.open && on.open }] : [];
+      return first ? [{ ...w, open: oneWall(w.open, on.open) }] : [];
     });
     const rest = [...around(pieces(A, B), B, b.outline, true), ...around(pieces(B, A), A, a.outline, false)];
     // Walk around what is left. More than one loop means a hole, or a corner that only just touches.
@@ -296,7 +324,7 @@ Golf.createLevels = function () {
       loop.splice(i, 1);
       i = -1;
     }
-    const shape = { outline: loop.map((o) => [...o.p]), open: loop.flatMap((o, i) => o.open ? [i] : []) };
+    const shape = setWalls({ outline: loop.map((o) => [...o.p]) }, loop.map((o) => o.open));
     return { overlap, shared, shape: badShape({ areas: [shape] }) ? null : shape };
   }
   // Whether two platforms are one flat surface, or the same hills, wherever they meet.
@@ -312,7 +340,7 @@ Golf.createLevels = function () {
     const { shape } = meet(A, B, (p) => others.some((o) => o.outline.some((q) => same(p, q))));
     if (!shape) return false;
     Object.assign(B, shape);
-    for (const o of [...level.objects, ...level.blocks, ...level.movers]) if (o.on === A.id) o.on = B.id;
+    for (const o of things(level)) if (o.on === A.id) o.on = B.id;
     for (const k of ['tee', 'cup']) if (level[k][2] === A.id) level[k][2] = B.id;
     level.areas.splice(a, 1);
     return true;
@@ -366,7 +394,13 @@ Golf.createLevels = function () {
     }
     const covers = (p, reach) => level.objects.some((o) => o.on === p[2] && Golf.solidOf(o) && Math.hypot(o.x - p[0], o.s - p[1]) < Golf.solidOf(o).radius + reach)
       || level.movers.some((m) => m.on === p[2] && m.kind === 'spin' && Math.hypot(m.x - p[0], m.s - p[1]) < 0.26 + reach)
-      || level.blocks.some((q) => q.on === p[2] && Math.abs(q.x - p[0]) < q.hx + reach && Math.abs(q.s - p[1]) < q.hs + reach);
+      || level.blocks.some((q) => q.on === p[2] && Math.abs(q.x - p[0]) < q.hx + reach && Math.abs(q.s - p[1]) < q.hs + reach)
+      || level.tunnels.some((t) => {
+        if (t.on !== p[2]) return false;
+        const c = Math.cos(t.yaw * Math.PI / 180), n = Math.sin(t.yaw * Math.PI / 180), dx = p[0] - t.x, ds = p[1] - t.s;
+        const side = Math.abs(dx * c + ds * n) - t.wide / 2;
+        return Math.abs(ds * c - dx * n) < t.long / 2 + reach && side > -reach && side < Golf.TUNNEL.wall + reach;
+      });
     if (covers(level.tee, 0.13)) return 'Something is standing on the tee. Move it away.';
     if (covers(level.cup, 0.28)) return 'Something is standing on the cup. Move it away.';
     return null;
@@ -397,9 +431,10 @@ Golf.createLevels = function () {
           path, base: num(g.base, -5, 10), slopes: list(g.slopes, 50, stretch), humps: list(g.humps, 50, stretch),
           bowl: g.bowl ? { x: num(g.bowl.x), s: num(g.bowl.s), r: num(g.bowl.r, 1.5, 50), depth: num(g.bowl.depth, -5, 5) } : null,
         },
-        areas: list(raw.areas, 60, ({ id, outline, open, lift, flat, ramp }) => ({
+        areas: list(raw.areas, 60, ({ id, outline, open, tall, lift, flat, ramp }) => ({
           id: label(id), outline: list(outline, 200, point),
           open: [...new Set(list(open || [], 200, (i) => Number.isInteger(i) && i >= 0 && i < outline.length ? i : fail()))],
+          tall: list(tall || [], 200, ([i, h]) => [wall(i, outline), num(h, 0.1, 20)]).filter(([i], k, all) => !(open || []).includes(i) && all.findIndex(([j]) => j === i) === k),
           lift: num(lift ?? 0, -100, 100), flat: flat === true,
           ramp: ramp ? { from: wall(ramp.from, outline), to: ramp.to === null ? null : wall(ramp.to, outline), rise: num(ramp.rise, -200, 200) } : null,
         })),
@@ -417,6 +452,8 @@ Golf.createLevels = function () {
           return m.kind === 'slide' ? { ...at, ...size, reach: num(m.reach ?? 0, 0, 20), reachS: num(m.reachS ?? 0, 0, 20) } : fail();
         }),
         rails: list(raw.rails, 30, (rail) => list(rail, 100, (p) => [...point(p), num(p[2], -150, 150)])),
+        hills: list(raw.hills || [], 60, (o) => ({ x: num(o.x), s: num(o.s), r: num(o.r, 0.5, 40), h: num(o.h, -30, 30), on: label(o.on) })),
+        tunnels: list(raw.tunnels || [], 40, (o) => ({ x: num(o.x), s: num(o.s), wide: num(o.wide, 0.4, 10), long: num(o.long, 0.2, 40), yaw: num(o.yaw, -360, 360), on: label(o.on) })),
       };
       // Older levels have no numbers on their platforms.
       const used = new Set();
@@ -431,6 +468,6 @@ Golf.createLevels = function () {
 
   const nextId = (level) => Math.max(0, ...level.areas.map((a) => a.id || 0)) + 1;
 
-  return { blank: () => settle(blank()), fromHole, toHole, heightOf, heights, below, settle, notice, isBridge, indexOn, nextId, within, partner, meet, sameSurface, merge, same, copy, bounds, badShape, problem, clean };
+  return { USUAL, things, wallsOf, setWalls, oneWall, blank: () => settle(blank()), fromHole, toHole, heightOf, heights, below, settle, notice, isBridge, indexOn, nextId, within, partner, meet, sameSurface, merge, same, copy, bounds, badShape, problem, clean };
 };
 Golf.levels = Golf.createLevels();

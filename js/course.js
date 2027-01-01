@@ -4,6 +4,16 @@ window.Golf = window.Golf || {};
 
 Golf.BALL_RADIUS = 0.12;
 
+// A tunnel's walls and roof. Its room is as high as a jump, and the roof is rounded, so a
+// ball that lands on it rolls off. roof gives the outline from above the walls, as [across, up].
+Golf.TUNNEL = {
+  wall: 0.2, room: 0.85, edge: 0.12,
+  roof(wide) {
+    const half = wide / 2 + this.wall, rise = 0.25 + half * 0.35;
+    return Array.from({ length: 13 }, (_, i) => { const k = 1 - i / 6; return [half * k, this.room + this.edge + rise * (1 - k * k)]; });
+  },
+};
+
 // Where a moving piece is at a given time.
 Golf.moverPose = function (m, time) {
   if (m.kind === 'spin') return { x: m.x, s: m.s, yaw: time * m.speed };
@@ -175,7 +185,7 @@ Golf.buildCourse = function (THREE, hole) {
 
   // ---- Edges: a wall just outside the outline, or an open lip just inside it.
   const edges = [];
-  for (const [index, { outline, open = [] }] of hole.areas.entries()) {
+  for (const [index, { outline, open = [], tall = [] }] of hole.areas.entries()) {
     const n = outline.length, floor = floors[hole.floors ? index : 0], { height } = floor;
     outline.forEach((a, i) => {
       const b = outline[(i + 1) % n], before = outline[(i + n - 1) % n], after = outline[(i + 2) % n];
@@ -203,7 +213,7 @@ Golf.buildCourse = function (THREE, hole) {
       }
       cuts.push(to);
       edges.push({
-        a, dir, out: [dir[1], -dir[0]], length, from, to, open: isOpen, low, high, sloped, ground, floor: floors.indexOf(floor),
+        a, dir, out: [dir[1], -dir[0]], length, from, to, open: isOpen, wall: tall.find(([k]) => k === i)?.[1] ?? WALL_HEIGHT, low, high, sloped, ground, floor: floors.indexOf(floor),
         // The sides of a raised platform end at its underside. Others go down to the rock.
         raised: floor.raised, bottom: floor.raised ? low - SLAB : -0.6,
         cuts: cuts.filter((c, k) => k === 0 || c - cuts[k - 1] > 1e-6),
@@ -239,7 +249,7 @@ Golf.buildCourse = function (THREE, hole) {
   }
 
   return {
-    ...hole, low, high, lost: low - 1.5, tee, cup, objects: (hole.objects || []).map((o) => ({ ...o, solid: Golf.solidOf(o) })), blocks: hole.blocks || [], movers: hole.movers || [],
+    ...hole, low, high, lost: low - 1.5, tee, cup, objects: (hole.objects || []).map((o) => ({ ...o, solid: Golf.solidOf(o) })), blocks: hole.blocks || [], movers: hole.movers || [], tunnels: hole.tunnels || [], hilly: !!hole.hills?.length,
     layered: !!hole.floors, floors, floorAt, heightOf, SLAB,
     rails, legs, RAIL_RADIUS, LEG_RADIUS: 0.035, edges, turfs, cupMesh, bounds, inside, normalAt, WALL_THICKNESS, WALL_HEIGHT, MOVER_HEIGHT: 0.4,
   };

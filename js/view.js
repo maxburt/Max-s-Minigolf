@@ -2,7 +2,7 @@
 window.Golf = window.Golf || {};
 
 Golf.createView = function (THREE, canvas) {
-  let course, level, movers = [], flag, platforms = [];
+  let course, level, movers = [], flag, platforms = [], screens = [], climb = 0;
   const showAll = { value: 0 };
   const R = Golf.BALL_RADIUS;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -83,7 +83,7 @@ Golf.createView = function (THREE, canvas) {
   // the level editor can rebuild a hole many times a second.
   let old = null;
   function dropOld() {
-    old?.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); });
+    old?.traverse((o) => { o.geometry?.dispose(); for (const m of [o.material ?? []].flat()) { m.map?.dispose(); m.dispose(); } });
     old = null;
   }
 
@@ -144,13 +144,25 @@ Golf.createView = function (THREE, canvas) {
       g.computeVertexNormals();
       return g;
     };
+    // Tall walls and tunnels have their own materials, so they can fade when they hide the ball.
+    // hides says whether one is in the way at a point between the ball and the camera.
+    screens = [];
+    const ownLook = (hides, ...materials) => {
+      const look = materials.map((m) => { const own = m.clone(); own.transparent = true; return own; });
+      screens.push({ hides, look, opacity: 1 });
+      return look;
+    };
     for (const e of course.edges) {
-      const { wood, cap, stone } = looks[e.floor];
+      let { wood, cap, stone } = looks[e.floor];
+      if (!e.open && e.wall > 0.6) [wood, cap] = ownLook((x, y, s) => {
+        const dx = x - e.a[0], ds = s - e.a[1], along = dx * e.dir[0] + ds * e.dir[1], across = dx * e.out[0] + ds * e.out[1];
+        return along > e.from && along < e.to && across > -0.05 && across < course.WALL_THICKNESS + 0.05 && y < e.ground(along) + e.wall && y > e.low - course.SLAB;
+      }, wood, cap);
       const t = course.WALL_THICKNESS, yaw = Math.atan2(e.dir[1], e.dir[0]), side = (e.open ? -t : t) / 2;
       for (let i = 1; i < e.cuts.length; i++) {
         const from = e.cuts[i - 1], to = e.cuts[i], mid = (from + to) / 2;
         const x = e.a[0] + e.dir[0] * mid + e.out[0] * side, s = e.a[1] + e.dir[1] * mid + e.out[1] * side;
-        const top = [from, to].map((d) => e.ground(d) + (e.open ? -0.01 : course.WALL_HEIGHT));
+        const top = [from, to].map((d) => e.ground(d) + (e.open ? -0.01 : e.wall));
         const under = top.map((h) => h - 0.06);
         const bottom = [from, to].map((d) => e.raised ? e.ground(d) - course.SLAB : -0.55);
         add(beam(to - from, t, bottom, under), e.open ? stone : wood, x, 0, -s).rotation.y = yaw;
@@ -190,6 +202,16 @@ Golf.createView = function (THREE, canvas) {
       const h = course.WALL_HEIGHT, y = course.heightOf(b);
       add(new THREE.BoxGeometry(b.hx * 2, h - 0.06, b.hs * 2), wood, b.x, y + (h - 0.06) / 2, -b.s);
       add(new THREE.BoxGeometry(b.hx * 2, 0.06, b.hs * 2), cap, b.x, y + h - 0.03, -b.s);
+    }
+    for (const t of course.tunnels) {
+      const { wall, room, roof } = Golf.TUNNEL, yaw = t.yaw * Math.PI / 180, y = course.heightOf(t), w = t.wide / 2, half = w + wall, arch = roof.call(Golf.TUNNEL, t.wide);
+      const line = [[-half, -0.5], [-w, -0.5], [-w, room], [w, room], [w, -0.5], [half, -0.5], ...arch], top = arch[6][1];
+      const look = ownLook((x, h, s) => {
+        const dx = x - t.x, ds = s - t.s;
+        return Math.abs(dx * Math.cos(yaw) + ds * Math.sin(yaw)) < half && Math.abs(ds * Math.cos(yaw) - dx * Math.sin(yaw)) < t.long / 2 && h > y && h < y + top;
+      }, cap, wood);
+      const shape = new THREE.ExtrudeGeometry(new THREE.Shape(line.map((p) => new THREE.Vector2(...p))), { depth: t.long, bevelEnabled: false });
+      add(shape.translate(0, 0, -t.long / 2), look, t.x, y, -t.s).rotation.y = yaw;
     }
     movers = course.movers.map((m) => {
       const mesh = new THREE.Group(), h = course.MOVER_HEIGHT;
@@ -486,10 +508,24 @@ Golf.createView = function (THREE, canvas) {
     moveSparks(dt);
 
     focus.lerp(lookAt || ball.position, 1 - Math.exp(-9 * dt));
-    const flatDistance = Math.cos(orbit.pitch) * orbit.distance;
+    // Look from higher up when a hill is in the way.
+    let higher = 0;
+    if (course.hilly && !lookAt) {
+      const clear = (pitch) => {
+        for (let d = 0.5; d <= orbit.distance + 0.5; d += 0.25) {
+          const flat = Math.cos(pitch) * d, x = focus.x + Math.sin(orbit.yaw) * flat, s = -(focus.z + Math.cos(orbit.yaw) * flat), y = focus.y + Math.sin(pitch) * d;
+          // Only hills: a platform overhead fades instead.
+          for (const f of course.floors) if (f.inside(x, s)) { const h = f.height(x, s); if (y < h + 0.15 && y > h - 30 && focus.y > f.height(focus.x, -focus.z) - 0.2 && f.inside(focus.x, -focus.z)) return false; }
+        }
+        return true;
+      };
+      while (orbit.pitch + higher < 1.45 && !clear(orbit.pitch + higher)) higher += 0.05;
+    }
+    climb += (higher - climb) * (1 - Math.exp(-7 * dt));
+    const pitch = Math.min(1.5, orbit.pitch + climb), flatDistance = Math.cos(pitch) * orbit.distance;
     camera.position.set(
       focus.x + Math.sin(orbit.yaw) * flatDistance,
-      focus.y + Math.sin(orbit.pitch) * orbit.distance,
+      focus.y + Math.sin(pitch) * orbit.distance,
       focus.z + Math.cos(orbit.yaw) * flatDistance);
     camera.lookAt(focus);
     sky.position.copy(camera.position);
@@ -502,6 +538,15 @@ Golf.createView = function (THREE, canvas) {
         hides = one.floor.inside(x, -z) && ball.position.y < one.floor.height(ball.position.x, ball.position.z * -1) + R / 2 && next > top - course.SLAB && y < top + course.WALL_HEIGHT;
       }
       one.opacity += ((hides ? 0.25 : 1) - one.opacity) * (1 - Math.exp(-10 * dt));
+      for (const m of one.look) m.opacity = one.opacity > 0.995 ? 1 : one.opacity;
+    }
+    for (const one of screens) {
+      let hides = false;
+      if (!lookAt) for (let d = 0, far = orbit.distance; d < far && !hides; d += 0.12) {
+        const k = d / far, to = camera.position, from = ball.position;
+        hides = one.hides(from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k, -(from.z + (to.z - from.z) * k));
+      }
+      one.opacity += ((hides ? 0.3 : 1) - one.opacity) * (1 - Math.exp(-10 * dt));
       for (const m of one.look) m.opacity = one.opacity > 0.995 ? 1 : one.opacity;
     }
     renderer.render(scene, camera);

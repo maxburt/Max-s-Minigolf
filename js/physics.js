@@ -33,7 +33,7 @@ Golf.createSim = function (RAPIER, course, tuning) {
   for (const e of course.edges) {
     // A lip sits inside an open edge, just under the turf, and is the face a
     // ball hits if it falls short. A wall sits outside its edge.
-    const top = e.open ? e.low - 0.05 : e.high + course.WALL_HEIGHT;
+    const top = e.open ? e.low - 0.05 : e.high + e.wall;
     const bottom = e.bottom, mid = (e.from + e.to) / 2, t = course.WALL_THICKNESS / 2, side = e.open ? -t : t;
     const collider = world.createCollider(
       RAPIER.ColliderDesc.cuboid((e.to - e.from) / 2, (top - bottom) / 2, t)
@@ -53,6 +53,14 @@ Golf.createSim = function (RAPIER, course, tuning) {
   for (const b of course.blocks) {
     bouncy.push(world.createCollider(RAPIER.ColliderDesc.cuboid(b.hx, course.WALL_HEIGHT / 2, b.hs)
       .setTranslation(b.x, heightOf(b) + course.WALL_HEIGHT / 2, -b.s).setFriction(0)));
+  }
+  for (const t of course.tunnels) {
+    const { wall, room, roof } = Golf.TUNNEL, yaw = t.yaw * Math.PI / 180, y = heightOf(t), DOWN = 0.5;
+    const put = (shape, across, up) => bouncy.push(world.createCollider(shape
+      .setTranslation(t.x + Math.cos(yaw) * across, y + up, -(t.s + Math.sin(yaw) * across)).setRotation(turn(yaw)).setFriction(0)));
+    for (const side of [-1, 1]) put(RAPIER.ColliderDesc.cuboid(wall / 2, (room + DOWN) / 2, t.long / 2), side * (t.wide + wall) / 2, (room - DOWN) / 2);
+    const half = t.wide / 2 + wall, line = [...roof.call(Golf.TUNNEL, t.wide), [half, room], [-half, room]];
+    put(RAPIER.ColliderDesc.convexHull(new Float32Array(line.flatMap(([x, h]) => [x, h, -t.long / 2, x, h, t.long / 2]))), 0, 0);
   }
   for (const leg of course.legs) {
     for (const foot of leg.feet) {
@@ -121,7 +129,7 @@ Golf.createSim = function (RAPIER, course, tuning) {
       // With platforms over each other, a box counts only where you see the wall:
       // not above it, and not below the underside of a ramp.
       const wall = e.ground(Math.min(e.length, Math.max(0, (x - e.a[0]) * e.dir[0] + (s - e.a[1]) * e.dir[1])));
-      collider.setEnabled(y - R / 3 <= wall + course.WALL_HEIGHT && (!e.raised || y + R >= wall - course.SLAB));
+      collider.setEnabled(y - R / 3 <= wall + e.wall && (!e.raised || y + R >= wall - course.SLAB));
     }
     if (!onTurf) return false;
     normal = course.normalAt(x, s, floor.height);

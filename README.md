@@ -35,6 +35,8 @@ Press **E** or choose **Level editor**. The plan is on the left and a live 3D pr
 - To join two platforms, click a wall of one, choose **Connect to a wall**, and click a wall of the other. That makes a bridge, which becomes a ramp if they are at different heights. It also connects two walls of the same platform, such as the two sides of a U, or its two tips.
 - Click the floor of a platform to set its **Height**, or to turn it into a **Ramp**. Drag the slider or type a number, from 20 above the starting level to 20 below it (-20). Platforms can go over and under each other, with a gap of at least 0.7 for the ball. **Add one above** and **Add one below** make a copy over or under it, and clicking the same spot again selects the one underneath.
 - Drag a platform into another at the same height to merge them into one. Corners snap together when they are close. Undo splits them again. A ramp joins at its end instead.
+- **Hill** adds a bump the ball rolls over. Make it tall for a mountain, or go below zero for a crater. **Tunnel** adds a tunnel to roll through, and **Turn** points it any way you like.
+- Click a wall to set its **Height**, up to 5. **Same height all around** gives every wall of that platform the same height.
 - **Test play** plays the level. Press **E** to go back to the editor.
 - **Save** keeps the level in this browser, on this computer. **Save to a file** makes a file you can back up, or open on another computer.
 

@@ -37,7 +37,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
   function travel(from, to) {
     if (drag || !from.length) return;
     // Keep the selection only if nothing was added or removed, as it is kept by number.
-    const count = () => [level.objects, level.blocks, level.movers, ...level.areas.map((a) => a.outline), '', ...level.rails].map((list) => list.length).join();
+    const count = () => [level.objects, level.blocks, level.movers, level.hills, level.tunnels, ...level.areas.map((a) => a.outline), '', ...level.rails].map((list) => list.length).join();
     const before = count();
     to.push(present);
     present = from.pop();
@@ -105,13 +105,20 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
   });
 
   // ---- Changing walls. Platforms that share a wall keep sharing it.
-  const openings = (area) => area.outline.map((_, i) => area.open.includes(i));
-  const setOpenings = (area, flags) => { area.open = flags.flatMap((open, i) => open ? [i] : []); };
+  const openings = L.wallsOf, setOpenings = L.setWalls;
   const both = (a, i) => [[a, i], L.partner(level, a, i)].filter(Boolean);
   function setWall(a, i, wall) {
     for (const [b, j] of both(a, i)) {
       const flags = openings(level.areas[b]);
       flags[j] = !wall;
+      setOpenings(level.areas[b], flags);
+    }
+  }
+  // Sets how high a wall is, on both sides if two platforms share it.
+  function setTall(a, i, h) {
+    for (const [b, j] of both(a, i)) {
+      const flags = openings(level.areas[b]);
+      flags[j] = Math.abs(h - L.USUAL) < 0.01 ? false : h;
       setOpenings(level.areas[b], flags);
     }
   }
@@ -154,7 +161,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
       const area = level.areas[b];
       if (area.outline.length < 4) continue;
       const flags = openings(area), last = (j || area.outline.length) - 1;
-      flags[last] = flags[last] && flags[j];
+      flags[last] = L.oneWall(flags[last], flags[j]);
       flags.splice(j, 1);
       area.outline.splice(j, 1);
       setOpenings(area, flags);
@@ -284,7 +291,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
           // What was moved goes on as the other platform.
           const into = now(other);
           level.areas[into].id = id;
-          for (const o of [...level.objects, ...level.blocks, ...level.movers]) if (o.on === other) o.on = id;
+          for (const o of L.things(level)) if (o.on === other) o.on = id;
           for (const k of ['tee', 'cup']) if (level[k][2] === other) level[k][2] = id;
           selected = wasSelected ? { kind: 'area', a: into } : null;
           merged = again = true;
@@ -341,6 +348,8 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     const put = (list, thing, name) => { level[list].push(thing); select({ kind: name, i: level[list].length - 1 }); };
     if (kind.startsWith('object ')) put('objects', { kind: kind.slice(7), x, s }, 'object');
     if (kind === 'block') put('blocks', { x, s, hx: 0.7, hs: 0.15 }, 'block');
+    if (kind === 'hill') reshape(() => put('hills', { x, s, r: 1.5, h: 0.5, on: level.areas[on ?? 0].id }, 'hill'));
+    if (kind === 'tunnel') put('tunnels', { x, s, wide: 1, long: 2, yaw: 0 }, 'tunnel');
     if (kind === 'gate') put('movers', { kind: 'slide', x, s, hx: 0.5, hs: 0.15, reach: 0.9, reachS: 0, speed: 1.5 }, 'mover');
     if (kind === 'spinner') put('movers', { kind: 'spin', x, s, hx: 1.1, hs: 0.1, speed: 1.2 }, 'mover');
     if (kind === 'moon') {
@@ -379,6 +388,8 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     if (kind === 'object') level.objects.splice(i, 1);
     if (kind === 'block') level.blocks.splice(i, 1);
     if (kind === 'mover') level.movers.splice(i, 1);
+    if (kind === 'hill') reshape(() => level.hills.splice(i, 1));
+    if (kind === 'tunnel') level.tunnels.splice(i, 1);
     if (kind === 'rail') {
       if (level.rails[a].length > 2) level.rails[a].splice(i, 1); else level.rails.splice(a, 1);
     }
@@ -423,6 +434,8 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     if (kind === 'tee' || kind === 'cup') next[kind] = movePoint(start[kind], dx, ds);
     if (kind === 'object') moveThing(next.objects[i], dx, ds);
     if (kind === 'block') moveThing(next.blocks[i], dx, ds);
+    if (kind === 'hill') moveThing(next.hills[i], dx, ds);
+    if (kind === 'tunnel') moveThing(next.tunnels[i], dx, ds);
     if (kind === 'rail') next.rails[a][i] = moveRail(start, start, start.rails[a][i], dx, ds);
     if (kind === 'line') next.rails[a] = start.rails[a].map((p) => moveRail(start, start, p, dx, ds));
     if (kind === 'corner') {
@@ -444,7 +457,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
       if (kind === 'move') {
         const on = start.areas[a].id, all = heightsNow(start);
         for (const k of ['tee', 'cup']) if (start[k][2] === on) next[k] = movePoint(start[k], x, s);
-        for (const o of [...next.objects, ...next.blocks, ...next.movers]) if (o.on === on) moveThing(o, x, s);
+        for (const o of L.things(next)) if (o.on === on) moveThing(o, x, s);
         next.rails = start.rails.map((rail) => rail.map((p) => L.below(start, all, ...p) === a ? moveRail(start, next, p, x, s) : p));
       }
     }
@@ -470,7 +483,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     const o = thingOf(what);
     return o.kind === 'orbit' && kind === 'mover' ? [o.x + Math.cos(o.phase) * o.orbit, o.s + Math.sin(o.phase) * o.orbit] : [o.x, o.s];
   }
-  const thingOf = ({ kind, i }) => level[{ object: 'objects', block: 'blocks', mover: 'movers', hub: 'movers' }[kind]]?.[i];
+  const thingOf = ({ kind, i }) => level[{ object: 'objects', block: 'blocks', mover: 'movers', hub: 'movers', hill: 'hills', tunnel: 'tunnels' }[kind]]?.[i];
   function heightAt(what) {
     const { kind, a, i } = what, [x, s] = spotOf(what);
     if (kind === 'rail') return level.rails[a][i][2];
@@ -519,10 +532,12 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     const order = level.areas.map((_, a) => a).sort((a, b) => all[a](...middles[a]) - all[b](...middles[b]));
     order.forEach((a) => out.push(`<polygon data-k="area:${a}" class="floor${isOn('area', a)}" points="${points(level.areas[a].outline)}" fill="${level.colors.turf[0]}"/>`));
     out.push(shading);
-    level.areas.forEach(({ outline, open }, a) => outline.forEach((p, i) => {
-      const q = outline[(i + 1) % outline.length], line = `x1="${p[0]}" y1="${-p[1]}" x2="${q[0]}" y2="${-q[1]}"`;
+    level.hills.forEach((o) => out.push(`<circle class="track" cx="${o.x}" cy="${-o.s}" r="${o.r}" stroke-width="${1.5 * k}" stroke-dasharray="${4 * k}"/>`));
+    level.areas.forEach(({ outline, open, tall }, a) => outline.forEach((p, i) => {
+      const high = tall.find(([j]) => j === i)?.[1], q = outline[(i + 1) % outline.length], line = `x1="${p[0]}" y1="${-p[1]}" x2="${q[0]}" y2="${-q[1]}"`;
       const way = open.includes(i) ? `stroke="#fff6e6" stroke-opacity=".55" stroke-width="${2 * k}" stroke-dasharray="${5 * k}"` : `stroke="${wood}" stroke-width="${Math.max(0.2, 3 * k)}"`;
       out.push(`<line ${line} class="edge${isOn('edge', a, i)}" ${way}/><line ${line} data-k="edge:${a}:${i}" class="grab" stroke-width="${Math.max(0.25, 14 * k)}"/>`);
+      if (high) out.push(`<text class="height" x="${(p[0] + q[0]) / 2}" y="${-(p[1] + q[1]) / 2}" dy=".35em" font-size="${11 * k}" stroke-width="${3 * k}">${round2(high)}</text>`);
     }));
     // Raised platforms show their height, and ramps an arrow that points uphill.
     level.areas.forEach((area, a) => {
@@ -540,6 +555,14 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     });
     if (linking) { const [p, q] = ((o) => [o[linking.i], o[(linking.i + 1) % o.length]])(level.areas[linking.a].outline); out.push(`<line class="edge on" x1="${p[0]}" y1="${-p[1]}" x2="${q[0]}" y2="${-q[1]}" stroke-width="${6 * k}"/>`); }
     level.blocks.forEach((b, i) => out.push(`<rect data-k="block::${i}" class="piece${isOn('block', undefined, i)}" x="${b.x - b.hx}" y="${-b.s - b.hs}" width="${b.hx * 2}" height="${b.hs * 2}" fill="${wood}"/>`));
+    level.tunnels.forEach((t, i) => {
+      const half = t.wide / 2 + Golf.TUNNEL.wall, side = (x) => `<rect x="${x}" y="${-t.long / 2}" width="${Golf.TUNNEL.wall}" height="${t.long}"/>`;
+      out.push(`<g data-k="tunnel::${i}" class="piece${isOn('tunnel', undefined, i)}" transform="translate(${t.x} ${-t.s}) rotate(${-t.yaw})" fill="${wood}"><rect x="${-half}" y="${-t.long / 2}" width="${half * 2}" height="${t.long}" fill-opacity=".45"/>${side(-half)}${side(half - Golf.TUNNEL.wall)}</g>`);
+    });
+    level.hills.forEach((o, i) => {
+      const size = Math.max(0.2, 9 * k), up = o.h < 0 ? -1 : 1;
+      out.push(`<g data-k="hill::${i}" class="piece${isOn('hill', undefined, i)}"><circle cx="${o.x}" cy="${-o.s}" r="${size}" fill="#8fd0a8"/><path d="M${o.x - size * 0.55} ${-o.s + size * 0.35 * up}L${o.x} ${-o.s - size * 0.5 * up}L${o.x + size * 0.55} ${-o.s + size * 0.35 * up}Z" fill="#2a2444"/></g>`);
+    });
     // Decoration has a dashed edge: the ball rolls through it.
     level.objects.forEach((o, i) => {
       const solid = Golf.solidOf(o);
@@ -679,8 +702,8 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
   const note = (text) => make('p', { textContent: text });
   const row = (...buttons) => make('div', { className: 'row' }, ...buttons);
   // A slider with a box beside it, for a number that can also be typed.
-  function typed(label, limit, value, set) {
-    const input = make('input', { type: 'range', min: -limit, max: limit, step: 0.1 }), box = make('input', { type: 'number', min: -limit, max: limit, step: 0.1, value });
+  function typed(label, max, value, set, min = -max, step = 0.1) {
+    const input = make('input', { type: 'range', min, max, step }), box = make('input', { type: 'number', min, max, step, value });
     input.value = value;
     box.setAttribute('aria-label', label);
     input.oninput = () => { set(Number(input.value)); box.value = input.value; refresh(); };
@@ -758,7 +781,14 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     if (kind === 'edge') {
       const joined = L.partner(level, a, i), open = level.areas[a].open.includes(i), box = make('input', { type: 'checkbox', checked: !open });
       box.onchange = () => { setWall(a, i, box.checked); update(); };
+      const now = openings(level.areas[a])[i] || L.USUAL;
+      const everyWall = () => {
+        const h = openings(level.areas[a])[i] || L.USUAL;
+        level.areas[a].outline.forEach((_, j) => { if (!level.areas[a].open.includes(j)) setTall(a, j, h); });
+        update();
+      };
       return show('Edge', make('label', { className: 'check' }, box, 'Wall here'),
+        ...(open ? [] : [typed('Height', 5, round2(now), (v) => setTall(a, i, v), 0.1, 0.05), row(button('Same height all around', everyWall, 'quiet'))]),
         note(joined ? 'Two platforms meet here. Without a wall, the ball rolls across.' : 'Without a wall, the ball can fall off here.'),
         row(button('Add a corner', () => { addCorner(a, i); update(); }), ...(joined ? [] : [button('Extend from here', () => { extend(a, i); update(); }),
           button('Connect to a wall', () => { linking = { a, i }; refresh(); })])),
@@ -773,6 +803,17 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
       const b = level.blocks[i];
       return show('Block', slider('Width', 0.2, 6, 0.1, round2(b.hx * 2), (v) => { level.blocks[i].hx = v / 2; }),
         slider('Length', 0.2, 6, 0.1, round2(b.hs * 2), (v) => { level.blocks[i].hs = v / 2; }), ...level2(), gone('Delete block'));
+    }
+    if (kind === 'hill') {
+      const o = level.hills[i], own = () => level.hills[i];
+      return show(o.h < 0 ? 'Crater' : 'Hill', typed('Height', 10, round2(o.h), (v) => reshape(() => { own().h = v; })),
+        typed('Size', 20, round2(o.r * 2), (v) => reshape(() => { own().r = v / 2; }), 1),
+        note('The ball rolls over it. Make it tall for a mountain, or go below zero for a crater. A wide hill is easier to get over than a narrow one.'), ...level2(), gone('Delete hill'));
+    }
+    if (kind === 'tunnel') {
+      const o = level.tunnels[i], own = () => level.tunnels[i];
+      return show('Tunnel', slider('Width', 0.6, 4, 0.1, o.wide, (v) => { own().wide = v; }), typed('Length', 20, o.long, (v) => { own().long = v; }, 0.5),
+        slider('Turn', -90, 90, 5, o.yaw, (v) => { own().yaw = v; }), note('The ball rolls through it. Put it on level ground.'), ...level2(), gone('Delete tunnel'));
     }
     if (kind === 'rail') {
       const rail = level.rails[a], [x, s, y] = rail[i], all = heightsNow(), on = L.below(level, all, x, s, y), floor = on < 0 ? 0 : all[on](x, s);
@@ -849,7 +890,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     if (kind === 'my') { const found = saved().find((e) => e.id === which); if (found) use(found.level, which); }
     $('levelPicker').blur();
   });
-  const tools = [['platform', 'Platform'], ['block', 'Block'], ['gate', 'Moving gate'], ['spinner', 'Spinner'], ['moon', 'Moon'], ['rail', 'Rail'],
+  const tools = [['platform', 'Platform'], ['hill', 'Hill'], ['tunnel', 'Tunnel'], ['block', 'Block'], ['gate', 'Moving gate'], ['spinner', 'Spinner'], ['moon', 'Moon'], ['rail', 'Rail'],
     // Everything in objects.js gets a button.
     ...Object.entries(Golf.OBJECTS).map(([kind, { name }]) => [`object ${kind}`, name])]
     .map(([kind, label]) => {
