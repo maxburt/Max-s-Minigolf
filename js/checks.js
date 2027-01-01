@@ -123,6 +123,23 @@ Golf.runChecks = async function (THREE, RAPIER) {
   await check('A tap is a small jump, and holding jumps higher up to the full height', tops[0] > 0.1 && tops[0] < 0.25 && tops.every((t, i) => !i || t >= tops[i - 1] - 0.001) && Math.abs(tops.at(-1) - peak) < 0.001,
     tops.map(f).join(' '));
 
+  // A long flat road, rolled once and then jumped along as fast as the game allows.
+  const reach = (speed, hold) => {
+    sim.reset();
+    sim.putt(0, -1, speed / sim.tuning.maxSpeed);
+    for (let i = 0; i < 3600 && sim.state === 'moving'; i++) {
+      if (hold) { if (i % 6 === 0) sim.jump(); if (hold < 6 && i % 6 === hold) sim.endJump(); }
+      sim.step();
+    }
+    // Hopping on the spot is fine, but by now it must not be going anywhere.
+    const v = sim.body.linvel();
+    return Math.hypot(v.x, v.z) > 0.05 || sim.events.some((e) => e.type === 'out') ? Infinity : -sim.position.z;
+  };
+  load({ par: 3, tee: [0, 0], cup: [1, 70], height: () => 0, areas: [{ outline: [[-1.5, -1.5], [1.5, -1.5], [1.5, 72], [-1.5, 72]] }] });
+  const ways = [4, 8, 12].map((v) => [reach(v, 0), reach(v, 6), reach(v, 3)]);
+  await check('Jumping over and over goes no further than rolling', ways.every(([rolled, ...jumped]) => jumped.every((d) => d < rolled * 1.05 + 0.2 && d > rolled * 0.7)),
+    ways.map((w) => w.map(f).join('/')).join(' '));
+
   // ---- Rails
   const hole = (name) => Golf.HOLES.find((h) => h.name === name);
   const kinds = () => sim.events.map((e) => e.type);

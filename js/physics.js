@@ -97,6 +97,11 @@ Golf.createSim = function (RAPIER, course, tuning) {
   // Letting go early cuts a jump short. rising is the time since it began, or null.
   const SHORTEST_JUMP = 0.03, CUT_SPEED = 0.6;
   let held = false, rising = null;
+  // The turf can't slow a ball in the air, so a jump would save speed, and jumping over
+  // and over would keep the ball going forever. Landing takes that speed back, and a
+  // little more, because the ball flew at full speed until then.
+  const SETTLED = 0.1, LANDING_DRAG = 1.25;
+  let airTime = null, landed = 0;
   let normal = { x: 0, y: 1, z: 0 }, floor = course.floors[0];
   let grind = null, railRest = 0, lastRide = { time: -9, balance: 0 };
 
@@ -157,7 +162,7 @@ Golf.createSim = function (RAPIER, course, tuning) {
     sim.position = { ...p };
     sim.previous = { ...p };
     slowTime = movingTime = jumpWanted = railRest = 0;
-    rising = null;
+    rising = airTime = null;
     leaveRail();
     sim.grounded = true;
     sim.state = 'rest';
@@ -231,6 +236,8 @@ Golf.createSim = function (RAPIER, course, tuning) {
     jumpWanted = slowTime = 0;
     jumpRest = 0.2;
     rising = 0;
+    airTime ??= 0;
+    landed = 0;
     if (sim.state === 'rest') movingTime = 0;
     sim.state = 'moving';
     sim.events.push({ type: 'jump' });
@@ -291,6 +298,7 @@ Golf.createSim = function (RAPIER, course, tuning) {
       sim.balance = since >= 0 && since < 1 && Math.abs(lastRide.balance) > 0.25 ? lastRide.balance * 0.8 : fresh;
       sim.balanceSpeed = 0;
       ballCollider.setCollisionGroups(0);
+      airTime = null;
       sim.events.push({ type: 'grind' });
       return;
     }
@@ -378,6 +386,14 @@ Golf.createSim = function (RAPIER, course, tuning) {
     const s = -p.z;
     const gap = (p.y - floor.height(p.x, s)) * normal.y - R;
     const grounded = sim.grounded = onTurf && gap < 0.02;
+    if (grounded && airTime !== null) {
+      const flat = Math.hypot(v.x, v.z), keep = Math.max(0, 1 - tuning.rollDrag * LANDING_DRAG * airTime / (flat || 1));
+      v = { x: v.x * keep, y: v.y, z: v.z * keep };
+      // The small bounces after a landing still belong to the jump.
+      airTime = 0;
+      landed += DT;
+      if (landed > SETTLED) airTime = null;
+    }
     let speed = Math.hypot(v.x, v.y, v.z);
     if (grounded) {
       const drop = tuning.rollDrag * DT;
@@ -392,7 +408,7 @@ Golf.createSim = function (RAPIER, course, tuning) {
         y: (n.z * nv.x - n.x * nv.z) / R,
         z: (n.x * nv.y - n.y * nv.x) / R,
       }, true);
-    }
+    } else if (airTime !== null) airTime += DT;
 
     if (p.y < cup.y - R && p.y > cup.y - 1 && cupCollider.isEnabled() && Math.hypot(p.x - cup.x, s - cup.s) < cup.radius) {
       sim.state = 'sunk';
