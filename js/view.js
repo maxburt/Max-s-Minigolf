@@ -3,6 +3,7 @@ window.Golf = window.Golf || {};
 
 Golf.createView = function (THREE, canvas) {
   let course, level, movers = [], flag;
+  const showAll = { value: 0 };
   const R = Golf.BALL_RADIUS;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -77,11 +78,20 @@ Golf.createView = function (THREE, canvas) {
     return map;
   }
 
+  // The last hole goes only once the new one is drawn, so its shaders are kept and
+  // the level editor can rebuild a hole many times a second.
+  let old = null;
+  function dropOld() {
+    old?.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); });
+    old = null;
+  }
+
   // Build everything that belongs to one hole, replacing the last one.
   function load(next) {
     if (course) {
+      dropOld();
       scene.remove(level);
-      level.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); });
+      old = level;
     }
     course = next;
     level = new THREE.Group();
@@ -168,13 +178,15 @@ Golf.createView = function (THREE, canvas) {
     });
 
     // Rails are secret: dull, without shadows, and only there when your ball is near.
+    // The level editor shows them all.
     const secret = (material) => {
       material.onBeforeCompile = (shader) => {
         shader.uniforms.ballAt = { value: ball.position };
+        shader.uniforms.showAll = showAll;
         shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 placeAt;')
           .replace('#include <begin_vertex>', '#include <begin_vertex>\nplaceAt = (modelMatrix * vec4(position, 1.0)).xyz;');
-        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 placeAt;\nuniform vec3 ballAt;')
-          .replace('#include <opaque_fragment>', 'diffuseColor.a *= 1.0 - smoothstep(4.5, 7.5, distance(placeAt, ballAt));\n#include <opaque_fragment>');
+        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 placeAt;\nuniform vec3 ballAt;\nuniform float showAll;')
+          .replace('#include <opaque_fragment>', 'diffuseColor.a *= max(showAll, 1.0 - smoothstep(4.5, 7.5, distance(placeAt, ballAt)));\n#include <opaque_fragment>');
       };
       material.transparent = true;
       return material;
@@ -387,10 +399,26 @@ Golf.createView = function (THREE, canvas) {
 
   const view = { renderer, grinding: false, balance: 0, orbit, camera, load, setHat: me.setHat, setColor: me.setColor, setFriends, moveFriend };
 
+  // The level editor shrinks the canvas to part of the window.
   view.resize = function () {
-    renderer.setSize(innerWidth, innerHeight, false);
-    camera.aspect = innerWidth / innerHeight;
+    const width = canvas.clientWidth || innerWidth, height = canvas.clientHeight || innerHeight;
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
     camera.updateProjectionMatrix();
+  };
+
+  // For the level editor: look at a spot instead of the ball, show every rail, and
+  // point an arrow at what is selected. Call it with null to go back to the game.
+  const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.5, 4), new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false }));
+  arrow.rotation.x = Math.PI;
+  arrow.visible = false;
+  scene.add(arrow);
+  let lookAt = null;
+  view.inspect = function (spot, marked) {
+    lookAt = spot;
+    showAll.value = spot ? 1 : 0;
+    arrow.visible = !!marked;
+    if (marked) arrow.position.set(marked.x, marked.y, marked.z);
   };
 
   view.snapCamera = function (p) { focus.set(p.x, p.y, p.z); };
@@ -436,7 +464,7 @@ Golf.createView = function (THREE, canvas) {
     me.wearHat(dt, view.balance);
     moveSparks(dt);
 
-    focus.lerp(ball.position, 1 - Math.exp(-9 * dt));
+    focus.lerp(lookAt || ball.position, 1 - Math.exp(-9 * dt));
     const flatDistance = Math.cos(orbit.pitch) * orbit.distance;
     camera.position.set(
       focus.x + Math.sin(orbit.yaw) * flatDistance,
@@ -445,6 +473,7 @@ Golf.createView = function (THREE, canvas) {
     camera.lookAt(focus);
     sky.position.copy(camera.position);
     renderer.render(scene, camera);
+    dropOld();
   };
 
   view.resize();

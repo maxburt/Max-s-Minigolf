@@ -10,7 +10,7 @@ To play from these files, double-click `index.html`. It needs an internet connec
 - **Jump:** Space. It doesn't cost a stroke.
 - **Grind:** jump onto a rail to slide along it. Hold **A** or **D** to keep your balance (on a touch screen, hold the left or right side). Space hops off. Every hole has a normal way round, and at least one rail shortcut hidden in a pocket off the road. Rails only show up when your ball is near them.
 - **Look around:** drag anywhere else. Scroll to zoom.
-- **F** play with friends, **H** hats, **M** sound on or off, **R** restart the hole, **T** sliders for the ball's feel.
+- **F** play with friends, **E** level editor, **H** hats, **M** sound on or off, **R** restart the hole, **T** sliders for the ball's feel.
 
 ## Playing with friends
 
@@ -23,6 +23,18 @@ Press **Enter** to chat. Up to 8 people play the same hole at once, and balls pa
 Different versions can't play together, so everyone should reload the page after an update.
 
 Browsers connect to each other directly, introduced by the free public PeerJS service, so players' internet addresses are visible to each other and to that service. Only share a code with people you know.
+
+## Making levels
+
+Press **E** or choose **Level editor**. The plan is on the left and a live 3D preview is on the right.
+
+- It opens on a copy of the hole you were playing. The menu at the top left starts an empty level, copies another hole, or opens a saved level. The nine holes themselves never change.
+- Drag the tee (T), the cup (C), corners, walls, posts, blocks, gates, spinners, moons and rail points. Arrow keys nudge what is selected, and Delete removes it.
+- Click a wall to take it away, add a corner, or extend the course from there. Click a piece to change its size or speed.
+- **Test play** plays the level. Press **E** to go back to the editor.
+- **Save** keeps the level in this browser, on this computer. **Save to a file** makes a file you can back up, or open on another computer.
+
+Two things can't be done yet: changing hills (a copied hole keeps the hills it has, where they are), and playing your own levels with friends.
 
 ## Changing the game
 
@@ -45,6 +57,8 @@ Everything saved becomes public when it is published.
 | `js/hats.js` | Hats |
 | `js/sound.js` | Sounds |
 | `js/online.js` | Rooms, and sharing balls and scores between players |
+| `js/levels.js` | Levels from the editor: checking, saving as data, turning into a hole |
+| `js/editor.js` | The level editor |
 | `js/main.js` | Controls, score, menus, game loop |
 | `js/checks.js` | Physics checks |
 | `make-share-file.ps1` | Packs the game into `Max's Minigolf.html` |

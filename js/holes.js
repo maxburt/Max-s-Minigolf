@@ -22,21 +22,15 @@ window.Golf = window.Golf || {};
   // Math.hypot can differ in the last digit between browsers, and every player needs the same holes.
   const span = (a, b) => Math.sqrt(a * a + b * b);
 
-  function build(spec) {
-    const { path, half = 1.5, cut = 1.5, base = 0, slopes = [], humps = [], gaps = [], cliffs = [], wide = [], nooks = [], bowl } = spec;
+  // The ground under a road: a height for every distance along it, taken from the
+  // nearest leg. Levels from the editor use it too.
+  Golf.groundOf = function ({ path, base = 0, slopes = [], humps = [], bowl }) {
     let length = 0;
     const legs = path.slice(1).map(([x, s], i) => {
       const [x0, s0] = path[i], size = span(x - x0, s - s0);
       length += size;
       return { x: x0, s: s0, dx: (x - x0) / size, ds: (s - s0) / size, size, start: length - size };
     });
-    // A point on a leg, and optionally to its right.
-    const at = (leg, d, side = 0) => {
-      const l = legs[leg];
-      return [tidy(l.x + l.dx * d + l.ds * side), tidy(l.s + l.ds * d - l.dx * side)];
-    };
-
-    // ---- Ground: a height for every distance along the road, taken from the nearest leg.
     const rises = slopes.map(([leg, from, to, rise]) => [legs[leg].start + from, to - from, rise]);
     const bumps = humps.map(([leg, from, to, top]) => [legs[leg].start + from, to - from, top]);
     const along = (x, s) => {
@@ -55,6 +49,17 @@ window.Golf = window.Golf || {};
       for (const [from, size, top] of bumps) if (far > from && far < from + size) h += top / 2 * (1 - Math.cos(Math.PI * 2 * (far - from) / size));
       if (bowl) h -= bowl.depth * (1 - ease((span(x - bowl.x, s - bowl.s) - 0.6) / (bowl.r - 1)));
       return h;
+    };
+    return { legs, length, along, height };
+  };
+
+  function build(spec) {
+    const { path, half = 1.5, cut = 1.5, base = 0, slopes = [], humps = [], gaps = [], cliffs = [], wide = [], nooks = [], bowl } = spec;
+    const { legs, length, along, height } = Golf.groundOf(spec);
+    // A point on a leg, and optionally to its right.
+    const at = (leg, d, side = 0) => {
+      const l = legs[leg];
+      return [tidy(l.x + l.dx * d + l.ds * side), tidy(l.s + l.ds * d - l.dx * side)];
     };
 
     // ---- Outlines: walk along the road, noting where its width or its edges change.

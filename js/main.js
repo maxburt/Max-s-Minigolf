@@ -5,7 +5,8 @@ Golf.start = function (THREE, RAPIER) {
   const $ = (id) => document.getElementById(id);
   const store = {
     get(key) { try { return JSON.parse(localStorage.getItem('minigolf.' + key)); } catch { return null; } },
-    set(key, value) { try { localStorage.setItem('minigolf.' + key, JSON.stringify(value)); } catch { /* private mode */ } },
+    // Says whether it worked. It can't in a private window, or when storage is full.
+    set(key, value) { try { localStorage.setItem('minigolf.' + key, JSON.stringify(value)); return true; } catch { return false; } },
   };
 
   const tuning = { ...Golf.DEFAULT_TUNING, ...store.get('tuning') };
@@ -14,6 +15,8 @@ Golf.start = function (THREE, RAPIER) {
   const view = Golf.createView(THREE, canvas);
   const round = [];               // strokes for each finished hole
   let current = 0, course, sim;
+  let custom = false;             // playing a level from the editor, not one of the holes
+  let editing = false;            // the level editor is open
   let drag = null, aim = null;
   const online = Golf.createOnline({
     start: onlineStart, end: onlineEnd, hole: onlineHole, players: showPlayers,
@@ -26,7 +29,7 @@ Golf.start = function (THREE, RAPIER) {
   const plural = (n) => `${n} ${n === 1 ? 'stroke' : 'strokes'}`;
   function showScore() {
     $('strokes').textContent = sim.strokes;
-    $('best').textContent = store.get(bestKey()) ?? '–';
+    $('best').textContent = (!custom && store.get(bestKey())) || '–';
     const done = sim.state === 'sunk';
     if (online.active && (online.me.strokes !== sim.strokes || online.me.done !== done)) shareScore();
   }
@@ -43,10 +46,13 @@ Golf.start = function (THREE, RAPIER) {
     toastTimer = setTimeout(() => $('toast').classList.remove('on'), 2200);
   }
   function showResult() {
-    const best = store.get(bestKey());
-    if (best === null || sim.strokes < best) store.set(bestKey(), sim.strokes);
-    round[current] = sim.strokes;
-    const finished = Golf.HOLES.every((_, i) => round[i]);
+    // Levels from the editor don't count towards the round or the best scores.
+    if (!custom) {
+      const best = store.get(bestKey());
+      if (best === null || sim.strokes < best) store.set(bestKey(), sim.strokes);
+      round[current] = sim.strokes;
+    }
+    const finished = !custom && Golf.HOLES.every((_, i) => round[i]);
     const last = current === Golf.HOLES.length - 1;
     $('resultTitle').textContent = scoreName(sim.strokes);
     $('resultText').textContent = `${plural(sim.strokes)}, par ${course.par}`;
@@ -55,7 +61,7 @@ Golf.start = function (THREE, RAPIER) {
       const total = round.reduce((a, b) => a + b, 0), par = Golf.HOLES.reduce((a, h) => a + h.par, 0);
       $('roundText').textContent = `All ${Golf.HOLES.length} holes: ${plural(total)}, par ${par}`;
     }
-    $('next').textContent = last ? 'New round' : 'Next hole';
+    $('next').textContent = custom ? 'Back to editor' : last ? 'New round' : 'Next hole';
     $('result').hidden = false;
     if (online.active) {
       $('hint').classList.add('off');
@@ -83,16 +89,45 @@ Golf.start = function (THREE, RAPIER) {
   }
   function loadHole(index) {
     current = index;
+    custom = false;
+    show(Golf.HOLES[index]);
+  }
+  function show(hole) {
+    setEditing(false);
     sim?.free();
-    course = Golf.buildCourse(THREE, Golf.HOLES[index]);
+    course = Golf.buildCourse(THREE, hole);
     sim = Golf.createSim(RAPIER, course, tuning);
     view.load(course);
     $('holeName').textContent = course.name;
     $('par').textContent = course.par;
     $('hint').textContent = course.hint;
-    tabs.forEach((tab, i) => tab.setAttribute('aria-pressed', i === index));
-    Golf.debug = { sim, view, advance, loadHole, online };
+    $('hint').hidden = !course.hint;
+    tabs.forEach((tab, i) => tab.setAttribute('aria-pressed', !custom && i === current));
+    $('editButton').textContent = custom ? 'Back to editor (E)' : 'Level editor (E)';
+    Golf.debug = { sim, view, advance, loadHole, online, editor };
     restart();
+  }
+
+  // ---- Level editor. It covers the game, and shows the level in the game's own view.
+  const editor = Golf.createEditor(THREE, {
+    store, view, toast,
+    play(hole) { custom = true; show(hole); },
+    close() { loadHole(current); },
+  });
+  function setEditing(on) {
+    if (on === editing) return;
+    editing = on;
+    document.body.classList.toggle('editing', on);
+    view.resize();
+    if (on) editor.open(Golf.HOLES[current]);
+    else editor.leave();
+  }
+  function openEditor() {
+    if (online.active || online.busy) return;
+    togglePanel(null);
+    cancelAim();
+    held.clear();
+    setEditing(true);
   }
   function restart() {
     cancelAim();
@@ -135,7 +170,7 @@ Golf.start = function (THREE, RAPIER) {
     }
     if (drag) return;
     const b = view.ballOnScreen();
-    const onBall = Math.hypot(e.clientX - b.x, e.clientY - b.y) < 60;
+    const onBall = !editing && Math.hypot(e.clientX - b.x, e.clientY - b.y) < 60;
     drag = { mode: onBall && e.button === 0 && sim.state === 'rest' ? 'aim' : 'look', id: e.pointerId, x: e.clientX, y: e.clientY };
     canvas.setPointerCapture(e.pointerId);
   });
@@ -169,7 +204,7 @@ Golf.start = function (THREE, RAPIER) {
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
-    view.orbit.distance = Math.min(18, Math.max(3, view.orbit.distance * Math.exp(e.deltaY * 0.001)));
+    view.orbit.distance = Math.min(editing ? 45 : 18, Math.max(3, view.orbit.distance * Math.exp(e.deltaY * 0.001)));
   }, { passive: false });
 
   // ---- Panels
@@ -189,7 +224,7 @@ Golf.start = function (THREE, RAPIER) {
   }
   const keys = {
     r: () => { if (!online.active) restart(); }, t: () => { if (!online.active) togglePanel('tuning'); }, f: () => togglePanel('friends'),
-    h: () => togglePanel('hats'), m: toggleMute, escape: cancelAim,
+    h: () => togglePanel('hats'), m: toggleMute, e: openEditor, escape: cancelAim,
   };
   // Keys held down, for balancing on a rail.
   const held = new Set();
@@ -197,8 +232,8 @@ Golf.start = function (THREE, RAPIER) {
   addEventListener('keyup', (e) => held.delete(e.key.toLowerCase()));
   addEventListener('blur', () => held.clear());
   addEventListener('keydown', (e) => {
-
     if (e.ctrlKey || e.metaKey || e.altKey || e.target.type === 'text') return;
+    if (editing) return editor.key(e);
     if (e.target.type !== 'range') held.add(e.key.toLowerCase());
     if (e.key === 'Enter' && online.active && !e.target.matches('button:focus-visible')) {
       e.preventDefault();
@@ -216,7 +251,8 @@ Golf.start = function (THREE, RAPIER) {
   });
   $('restart').addEventListener('click', restart);
   $('again').addEventListener('click', restart);
-  $('next').addEventListener('click', () => chooseHole((current + 1) % Golf.HOLES.length, current === Golf.HOLES.length - 1));
+  $('editButton').addEventListener('click', openEditor);
+  $('next').addEventListener('click', () => custom ? openEditor() : chooseHole((current + 1) % Golf.HOLES.length, current === Golf.HOLES.length - 1));
   $('friendsButton').addEventListener('click', () => togglePanel('friends'));
   $('hatsButton').addEventListener('click', () => togglePanel('hats'));
   $('tuneButton').addEventListener('click', () => togglePanel('tuning'));
@@ -317,7 +353,7 @@ Golf.start = function (THREE, RAPIER) {
     document.body.classList.toggle('online', on);
     $('offline').hidden = on;
     $('connected').hidden = $('chat').hidden = $('players').hidden = $('waiting').hidden = !on;
-    $('restart').hidden = $('again').hidden = $('tuneButton').hidden = on;
+    $('restart').hidden = $('again').hidden = $('tuneButton').hidden = $('editButton').hidden = on;
     $('next').hidden = guest;
     tabs.forEach((tab) => { tab.disabled = guest; });
     for (const id of ['host', 'joinCode']) $(id).disabled = online.busy;
@@ -415,6 +451,7 @@ Golf.start = function (THREE, RAPIER) {
   // ---- Loop: fixed physics steps, smooth drawing in between.
   let last = performance.now(), spare = 0;
   function advance(dt) {
+    if (editing) return editor.draw(dt);
     if (online.active) {
       // Keep the moving pieces in step with everyone else's.
       const behind = online.holeTime() - spare - sim.time;

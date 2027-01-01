@@ -31,6 +31,7 @@
   <button id="mute" type="button"></button>
   <button id="tuneButton" type="button" aria-expanded="false">Tune feel (T)</button>
   <button id="restart" type="button">Restart (R)</button>
+  <button id="editButton" type="button">Level editor (E)</button>
 </nav>
 
 <section id="friends" class="panel" aria-label="Play with friends" hidden>
@@ -82,6 +83,27 @@
   <button id="next" type="button">Next hole</button>
   <button id="again" type="button" class="quiet">Play again</button>
 </section>
+<section id="editor" aria-label="Level editor">
+  <div class="bar">
+    <select id="levelPicker" aria-label="Level"></select>
+    <span id="saveState" role="status"></span>
+    <button id="saveLevel" type="button">Save</button>
+    <button id="testLevel" type="button">Test play</button>
+    <button id="closeEditor" type="button" class="quiet">Close</button>
+  </div>
+  <div class="bar" id="editorTools" role="group" aria-label="Add a piece"><span>Add:</span></div>
+  <div id="planBox">
+    <svg id="plan" role="application" aria-label="Plan of the level"></svg>
+    <div id="planZoom">
+      <button id="planIn" type="button" class="quiet" aria-label="Zoom in">+</button>
+      <button id="planOut" type="button" class="quiet" aria-label="Zoom out">−</button>
+      <button id="planFit" type="button" class="quiet">Fit</button>
+    </div>
+  </div>
+  <p id="editorHelp" role="status"></p>
+  <input id="levelFile" type="file" accept=".json,application/json" hidden>
+</section>
+<section id="editorPanel" aria-label="Selected piece"></section>
 <p id="loading">Loading…</p>
 
 <script src="js/holes.js?v=8c444381"></script>
@@ -91,6 +113,8 @@
 <script src="js/sound.js?v=8c444381"></script>
 <script src="js/online.js?v=8c444381"></script>
 <script src="js/view.js?v=8c444381"></script>
+<script src="js/levels.js?v=8c444381"></script>
+<script src="js/editor.js?v=8c444381"></script>
 <script src="js/main.js?v=8c444381"></script>
 <script type="module">
   try {
