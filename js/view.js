@@ -2,7 +2,7 @@
 window.Golf = window.Golf || {};
 
 Golf.createView = function (THREE, canvas) {
-  let course, level, movers = [], flag;
+  let course, level, movers = [], flag, platforms = [];
   const showAll = { value: 0 };
   const R = Golf.BALL_RADIUS;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -111,11 +111,23 @@ Golf.createView = function (THREE, canvas) {
     });
 
     const wood = mat(course.colors.wood), cap = mat(0xffe2c4), dark = mat(0x3b3350), stone = mat(0x54426a);
-    const turf = mat(0xffffff, { map: stripes(course.colors.turf) });
-    const floorGeometry = geometryFrom(course.floor), uv = [], at = course.floor.positions;
-    for (let i = 0; i < at.length; i += 3) uv.push(0, (at[i + 2] + at[i]) / 2);
-    floorGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    add(floorGeometry, turf).castShadow = false;
+    const map = stripes(course.colors.turf), ground = { turf: mat(0xffffff, { map }), wood, cap, stone };
+    // A raised platform has its own materials, so it can fade when it hides the ball.
+    const looks = course.floors.map((f) => f.raised
+      ? Object.fromEntries(Object.entries(ground).map(([name, m]) => { const own = m.clone(); own.transparent = true; return [name, own]; })) : ground);
+    platforms = course.floors.flatMap((floor, i) => floor.raised ? [{ floor, look: Object.values(looks[i]), opacity: 1 }] : []);
+    course.turfs.forEach((turf, n) => {
+      const floorGeometry = geometryFrom(turf), uv = [], at = turf.positions;
+      for (let i = 0; i < at.length; i += 3) uv.push(0, (at[i + 2] + at[i]) / 2);
+      floorGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      const top = add(floorGeometry, looks[n].turf);
+      top.castShadow = turf.raised;
+      if (!turf.raised) return;
+      // Its underside is the same shape, lower down and facing the other way.
+      const indices = [];
+      for (let i = 0; i < turf.indices.length; i += 3) indices.push(turf.indices[i], turf.indices[i + 2], turf.indices[i + 1]);
+      add(geometryFrom({ positions: at.map((v, i) => i % 3 === 1 ? v - course.SLAB : v), indices }), looks[n].stone);
+    });
     add(geometryFrom(course.cupMesh), mat(0x1d2433, { side: THREE.DoubleSide })).castShadow = false;
     const rim = add(new THREE.RingGeometry(cup.radius, cup.radius + 0.035, 40), mat(0xfff3dc), cup.x, cup.y + 0.004, -cup.s);
     rim.rotation.x = -Math.PI / 2;
@@ -130,19 +142,21 @@ Golf.createView = function (THREE, canvas) {
       return g;
     };
     for (const e of course.edges) {
+      const { wood, cap, stone } = looks[e.floor];
       const t = course.WALL_THICKNESS, yaw = Math.atan2(e.dir[1], e.dir[0]), side = (e.open ? -t : t) / 2;
       for (let i = 1; i < e.cuts.length; i++) {
         const from = e.cuts[i - 1], to = e.cuts[i], mid = (from + to) / 2;
         const x = e.a[0] + e.dir[0] * mid + e.out[0] * side, s = e.a[1] + e.dir[1] * mid + e.out[1] * side;
         const top = [from, to].map((d) => e.ground(d) + (e.open ? -0.01 : course.WALL_HEIGHT));
         const under = top.map((h) => h - 0.06);
-        add(beam(to - from, t, [-0.55, -0.55], under), e.open ? stone : wood, x, 0, -s).rotation.y = yaw;
+        const bottom = [from, to].map((d) => e.raised ? e.ground(d) - course.SLAB : -0.55);
+        add(beam(to - from, t, bottom, under), e.open ? stone : wood, x, 0, -s).rotation.y = yaw;
         add(beam(to - from, t, under, top), cap, x, 0, -s).rotation.y = yaw;
       }
     }
 
     // Rock underneath, so the course floats.
-    for (const { outline } of course.areas) {
+    for (const { outline } of course.floors.flatMap((f) => f.raised ? [] : f.areas)) {
       const shape = new THREE.Shape(outline.map(([x, s]) => new THREE.Vector2(x, s)));
       const rock = add(new THREE.ExtrudeGeometry(shape, { depth: 0.6, bevelEnabled: true, bevelThickness: 0.35, bevelSize: 0.3, bevelSegments: 1 }),
         mat(0x6b5578, { flatShading: true }), 0, -1.5, 0);
@@ -155,12 +169,12 @@ Golf.createView = function (THREE, canvas) {
     };
     for (const p of course.posts) {
       const group = new THREE.Group();
-      group.position.set(p.x, course.height(p.x, p.s), -p.s);
+      group.position.set(p.x, course.heightOf(p), -p.s);
       level.add(group);
       pillar(group, p.radius, course.POST_HEIGHT);
     }
     for (const b of course.blocks) {
-      const h = course.WALL_HEIGHT, y = course.height(b.x, b.s);
+      const h = course.WALL_HEIGHT, y = course.heightOf(b);
       add(new THREE.BoxGeometry(b.hx * 2, h - 0.06, b.hs * 2), wood, b.x, y + (h - 0.06) / 2, -b.s);
       add(new THREE.BoxGeometry(b.hx * 2, 0.06, b.hs * 2), cap, b.x, y + h - 0.03, -b.s);
     }
@@ -207,8 +221,8 @@ Golf.createView = function (THREE, canvas) {
 
     // Lanterns around the edge.
     const glow = new THREE.MeshBasicMaterial({ color: 0xffd27a });
-    for (const [x, s] of course.lanterns) {
-      const y = course.height(x, s);
+    for (const [x, s, on] of course.lanterns) {
+      const y = course.heightOf({ on }, x, s);
       add(new THREE.CylinderGeometry(0.04, 0.06, 2.4 + y, 8), dark, x, 0.5 + y / 2, -s);
       add(new THREE.OctahedronGeometry(0.2), glow, x, 1.85 + y, -s).castShadow = false;
       add(new THREE.ConeGeometry(0.26, 0.18, 4), dark, x, 2.12 + y, -s);
@@ -440,9 +454,11 @@ Golf.createView = function (THREE, canvas) {
       dot.visible = !!aim && aim.power > 0 && i < 3 + Math.round(aim.power * 11);
       if (!dot.visible) return;
       const d = 0.35 + i * 0.3, x = ball.position.x + aim.x * d, z = ball.position.z + aim.z * d;
-      dot.visible = course.inside(x, -z);
-      dot.position.set(x, course.height(x, -z) + 0.015, z);
-      const n = course.normalAt(x, -z);
+      const floor = course.floorAt(x, -z, ball.position.y + 0.3 + d * 0.3);
+      dot.visible = !!floor;
+      if (!floor) return;
+      dot.position.set(x, floor.height(x, -z) + 0.015, z);
+      const n = course.normalAt(x, -z, floor.height);
       dot.quaternion.setFromUnitVectors(FACING, UP.set(n.x, n.y, n.z));
       dot.material.color.lerpColors(easy, hard, aim.power);
       dot.material.opacity = 1 - i / 18;
@@ -458,7 +474,7 @@ Golf.createView = function (THREE, canvas) {
     islands.forEach(({ island, y }, i) => { island.position.y = y + Math.sin(clock * 0.4 + i * 1.7) * 0.25; });
     for (const { m, mesh } of movers) {
       const q = Golf.moverPose(m, moverTime);
-      mesh.position.set(q.x, course.height(q.x, q.s), -q.s);
+      mesh.position.set(q.x, course.heightOf(m, q.x, q.s), -q.s);
       mesh.rotation.y = q.yaw;
     }
     me.wearHat(dt, view.balance);
@@ -472,6 +488,17 @@ Golf.createView = function (THREE, canvas) {
       focus.z + Math.cos(orbit.yaw) * flatDistance);
     camera.lookAt(focus);
     sky.position.copy(camera.position);
+    // See through any platform between the camera and the ball.
+    for (const one of platforms) {
+      let hides = false;
+      for (let k = 0.02; k < 1 && !hides && !lookAt; k += 0.07) {
+        const x = ball.position.x + (camera.position.x - ball.position.x) * k, z = ball.position.z + (camera.position.z - ball.position.z) * k;
+        const y = ball.position.y + (camera.position.y - ball.position.y) * k, top = one.floor.height(x, -z), next = y + (camera.position.y - ball.position.y) * 0.07;
+        hides = one.floor.inside(x, -z) && ball.position.y < one.floor.height(ball.position.x, ball.position.z * -1) + R / 2 && next > top - course.SLAB && y < top + course.WALL_HEIGHT;
+      }
+      one.opacity += ((hides ? 0.25 : 1) - one.opacity) * (1 - Math.exp(-10 * dt));
+      for (const m of one.look) m.opacity = one.opacity > 0.995 ? 1 : one.opacity;
+    }
     renderer.render(scene, camera);
     dropOld();
   };

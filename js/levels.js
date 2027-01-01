@@ -2,18 +2,27 @@
 // A level is a finished hole from holes.js, without the parts that can be worked out:
 // its height formula (kept as the road in "ground"), its lanterns, and the post in the
 // middle of every spinner. Corners run counter-clockwise, seen from above.
+//
+// Platforms (areas) can be at different heights:
+// id:   a number that things use to say which platform they are on. Theirs is called on,
+//       and for the tee and cup it comes third.
+// lift: how far it is raised. flat: it ignores the hills of the copied hole.
+// ramp: { from, to, rise }, a slope that starts at wall from. With a to, it is a bridge: it
+//       ends at wall to, and its heights follow the platforms it joins there.
 window.Golf = window.Golf || {};
 
 Golf.levels = (() => {
   const MAX_SIZE = 60; // metres
   const same = (a, b) => Math.abs(a[0] - b[0]) < 0.01 && Math.abs(a[1] - b[1]) < 0.01;
   const copy = (v) => JSON.parse(JSON.stringify(v));
+  const ease = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
+  const tidy = (v) => Math.round(v * 1000) / 1000;
 
   function blank() {
     return {
       format: 1, name: 'My level', par: 3, hint: '', colors: { turf: ['#3d9a80', '#46a58a'], wood: 0xd96f57 },
       tee: [0, 0], cup: [0, 10.5], ground: { path: [[0, -1.5], [0, 12]], base: 0, slopes: [], humps: [], bowl: null },
-      areas: [{ outline: [[-1.5, -1.5], [1.5, -1.5], [1.5, 12], [-1.5, 12]], open: [] }],
+      areas: [{ id: 1, outline: [[-1.5, -1.5], [1.5, -1.5], [1.5, 12], [-1.5, 12]], open: [], lift: 0, flat: true, ramp: null }],
       posts: [], blocks: [], movers: [], rails: [],
     };
   }
@@ -49,20 +58,122 @@ Golf.levels = (() => {
 
   const heightOf = (level) => Golf.groundOf(level.ground).height;
 
+  // ---- Heights
+  const wallOf = ({ outline }, i) => [outline[i], outline[(i + 1) % outline.length]];
+  function slopeOf({ outline, ramp }) {
+    if (!ramp) return () => 0;
+    const line = (i) => {
+      const [p, q] = wallOf({ outline }, i), size = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+      return (x, s) => Math.max(0, ((x - p[0]) * (p[1] - q[1]) + (s - p[1]) * (q[0] - p[0])) / size);
+    };
+    const from = line(ramp.from);
+    if (ramp.to !== null) {
+      const to = line(ramp.to);
+      return (x, s) => { const a = from(x, s), b = to(x, s); return ramp.rise * ease(a / (a + b || 1)); };
+    }
+    const far = Math.max(0.1, ...outline.map((p) => from(...p)));
+    return (x, s) => ramp.rise * ease(from(x, s) / far);
+  }
+  // A height formula for every platform.
+  function heights(level, ground = heightOf(level)) {
+    return level.areas.map((area) => {
+      const slope = slopeOf(area);
+      return area.flat ? (x, s) => area.lift + slope(x, s) : (x, s) => ground(x, s) + area.lift + slope(x, s);
+    });
+  }
+  const isBridge = (area) => !!area.ramp && area.ramp.to !== null;
+  // Which platform a thing at x, s is on, as an index.
+  const indexOn = (level, on) => Math.max(0, level.areas.findIndex((a) => a.id === on));
+  // The highest platform under a point, or -1.
+  function below(level, all, x, s, y) {
+    let best = -1, top = -Infinity;
+    level.areas.forEach((a, i) => {
+      if (!within(a.outline, x, s)) return;
+      const h = all[i](x, s);
+      if (h > top && h <= y + 0.01) { best = i; top = h; }
+    });
+    return best;
+  }
+  // After any change: bridges meet the platforms they join, and everything stands on a platform.
+  function settle(level) {
+    const ground = heightOf(level);
+    for (let pass = 0; pass < 4; pass++) {
+      let all = heights(level, ground), moved = false;
+      level.areas.forEach((area, a) => {
+        if (!isBridge(area)) return;
+        const at = (i) => {
+          const other = partner(level, a, i), [p, q] = wallOf(area, i);
+          return other && all[other[0]]((p[0] + q[0]) / 2, (p[1] + q[1]) / 2);
+        };
+        const low = tidy(at(area.ramp.from) ?? area.lift), rise = tidy((at(area.ramp.to) ?? area.lift + area.ramp.rise) - low);
+        if (low === area.lift && rise === area.ramp.rise) return;
+        area.lift = low;
+        area.ramp.rise = rise;
+        moved = true;
+        all = heights(level, ground);
+      });
+      if (!moved) break;
+    }
+    const all = heights(level, ground);
+    const seat = (on, x, s) => {
+      const now = level.areas.findIndex((a) => a.id === on);
+      if (now >= 0 && within(level.areas[now].outline, x, s)) return on;
+      // Moved off its platform: take the one nearest in height. New things go on top.
+      const was = now >= 0 ? all[now](x, s) : Infinity;
+      let best = null, least = Infinity, top = -Infinity;
+      level.areas.forEach((a, i) => {
+        if (!within(a.outline, x, s)) return;
+        const h = all[i](x, s), away = was === Infinity ? 0 : Math.abs(h - was);
+        if (away < least - 1e-6 || (away < least + 1e-6 && h > top)) { best = a.id; least = away; top = h; }
+      });
+      return best ?? (now >= 0 ? on : level.areas[0]?.id ?? 1);
+    };
+    for (const k of ['tee', 'cup']) level[k] = [level[k][0], level[k][1], seat(level[k][2], level[k][0], level[k][1])];
+    for (const o of [...level.posts, ...level.blocks, ...level.movers]) o.on = seat(o.on, o.x, o.s);
+    return level;
+  }
+  // Something worth knowing that doesn't stop the level from working, or null.
+  function notice(level) {
+    const all = heights(level), boxes = level.areas.map((a) => bounds({ areas: [a] }));
+    for (const area of level.areas) {
+      if (!area.ramp) continue;
+      const [p, q] = wallOf(area, area.ramp.from), size = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+      const long = Math.max(0.1, ...area.outline.map(([x, s]) => ((x - p[0]) * (p[1] - q[1]) + (s - p[1]) * (q[0] - p[0])) / size));
+      if (Math.abs(area.ramp.rise) / long > 0.6) return 'A ramp is very steep. Make it longer, or the ball may not get up it.';
+    }
+    for (let a = 0; a < boxes.length; a++) for (let b = a + 1; b < boxes.length; b++) {
+      const A = boxes[a], B = boxes[b];
+      for (let x = Math.max(A.minX, B.minX) + 0.2; x < Math.min(A.maxX, B.maxX); x += 0.5) for (let s = Math.max(A.minS, B.minS) + 0.2; s < Math.min(A.maxS, B.maxS); s += 0.5) {
+        if (!within(level.areas[a].outline, x, s) || !within(level.areas[b].outline, x, s)) continue;
+        const gap = Math.abs(all[a](x, s) - all[b](x, s));
+        if (gap > 0.05 && gap < 0.65) return 'Two platforms are very close above each other. The ball needs a gap of 0.7 to pass underneath.';
+      }
+    }
+    return null;
+  }
+
   // The level in the shape that course.js takes.
   function toHole(level) {
     const hole = copy(level);
-    for (const m of hole.movers) if (m.kind === 'spin') hole.posts.push({ x: m.x, s: m.s, radius: 0.26 });
+    for (const m of hole.movers) if (m.kind === 'spin') hole.posts.push({ x: m.x, s: m.s, radius: 0.26, on: m.on });
     hole.height = heightOf(level);
+    // A level that is all on its own ground needs only one floor, like the original holes.
+    const { slopes, humps, bowl, base } = level.ground, plain = !slopes.length && !humps.length && !bowl && !base;
+    if (level.areas.some((a) => a.lift || a.ramp || (a.flat && !plain))) {
+      hole.floors = heights(level, hole.height).map((height, i) => ({ height, raised: !!(level.areas[i].lift || level.areas[i].ramp) }));
+    }
+    const on = (v) => hole.floors ? indexOn(level, v) : undefined;
+    for (const k of ['tee', 'cup']) hole[k][2] = on(hole[k][2]);
+    for (const o of [...hole.posts, ...hole.blocks, ...hole.movers]) o.on = on(o.on);
     hole.lanterns = [];
-    for (const area of hole.areas) area.outline.forEach((a, i) => {
+    for (const [index, area] of hole.areas.entries()) area.outline.forEach((a, i) => {
       const b = area.outline[(i + 1) % area.outline.length], size = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (area.open.includes(i) || size < 3) return;
       for (let d = 1; d < size - 0.5; d += 12) {
         const dx = (b[0] - a[0]) / size, ds = (b[1] - a[1]) / size;
         const x = a[0] + dx * d + ds * 0.65, s = a[1] + ds * d - dx * 0.65;
         // Not by the tee, where it would stand between the camera and the ball.
-        if (Math.hypot(x - hole.tee[0], s - hole.tee[1]) > 4 && ![-0.35, 0, 0.35].some((p) => [-0.35, 0, 0.35].some((q) => inside(level, x + p, s + q)))) hole.lanterns.push([x, s]);
+        if (Math.hypot(x - hole.tee[0], s - hole.tee[1]) > 4 && ![-0.35, 0, 0.35].some((p) => [-0.35, 0, 0.35].some((q) => inside(level, x + p, s + q)))) hole.lanterns.push([x, s, hole.floors ? index : undefined]);
       }
     });
     return hole;
@@ -81,17 +192,23 @@ Golf.levels = (() => {
   // The wall of another platform that runs along this one, as [platform, wall].
   function partner(level, a, i) {
     const ends = (area, k) => [area.outline[k], area.outline[(k + 1) % area.outline.length]];
-    const [p, q] = ends(level.areas[a], i);
+    const [p, q] = ends(level.areas[a], i), found = [];
     for (const [b, area] of level.areas.entries()) {
       if (b === a) continue;
       const j = area.outline.findIndex((_, k) => { const [u, v] = ends(area, k); return same(u, q) && same(v, p); });
-      if (j >= 0) return [b, j];
+      if (j >= 0) found.push([b, j]);
     }
-    return null;
+    if (found.length < 2) return found[0] ?? null;
+    // With platforms over each other, it is the one nearest in height.
+    const all = heights(level), x = (p[0] + q[0]) / 2, s = (p[1] + q[1]) / 2, away = ([b]) => Math.abs(all[b](x, s) - all[a](x, s));
+    return found.reduce((best, one) => away(one) < away(best) ? one : best);
   }
-  function wallDistance(level, [x, s]) {
+  // Distance to the nearest wall, leaving out platforms above and below.
+  function wallDistance(level, [x, s, on]) {
     let least = Infinity;
+    const all = heights(level), own = all[indexOn(level, on)](x, s);
     level.areas.forEach(({ outline, open }, a) => outline.forEach((p, i) => {
+      if (Math.abs(all[a](x, s) - own) > 0.6) return;
       if (open.includes(i) && partner(level, a, i)) return;
       const q = outline[(i + 1) % outline.length], dx = q[0] - p[0], ds = q[1] - p[1];
       const k = Math.min(1, Math.max(0, ((x - p[0]) * dx + (s - p[1]) * ds) / (dx * dx + ds * ds || 1)));
@@ -122,8 +239,7 @@ Golf.levels = (() => {
 
   // The first thing that stops the level from being built, or null. The physics
   // library can't recover from impossible shapes, so they must never reach it.
-  function problem(level) {
-    if (!level.areas.length) return 'Add a platform to play on.';
+  function badShape(level) {
     for (const { outline } of level.areas) {
       if (outline.some((p, i) => same(p, outline[(i + 1) % outline.length]))) return 'Two corners are on the same spot. Move them apart.';
       if (crosses(outline)) return 'Some walls cross or touch each other. Move the corners apart.';
@@ -131,17 +247,24 @@ Golf.levels = (() => {
       outline.forEach((p, i) => { const q = outline[(i + 1) % outline.length]; area += p[0] * q[1] - q[0] * p[1]; });
       if (area <= 0) return 'A platform is inside out. Move its corners back.';
     }
+    return null;
+  }
+  function problem(level) {
+    if (!level.areas.length) return 'Add a platform to play on.';
+    const bad = badShape(level);
+    if (bad) return bad;
     const b = bounds(level);
     if (b.maxX - b.minX > MAX_SIZE || b.maxS - b.minS > MAX_SIZE) return `The level is too big. Keep it under ${MAX_SIZE} metres each way.`;
-    if (!inside(level, ...level.tee) || wallDistance(level, level.tee) < 0.15) return 'Put the tee on a platform, away from the walls.';
-    if (!inside(level, ...level.cup) || wallDistance(level, level.cup) < 0.5) return 'Put the cup on a platform, half a metre from any wall.';
-    if (Math.hypot(level.tee[0] - level.cup[0], level.tee[1] - level.cup[1]) < 0.6) return 'The tee and the cup are too close together.';
+    const stands = ([x, s, on]) => within(level.areas[indexOn(level, on)].outline, x, s);
+    if (!stands(level.tee) || wallDistance(level, level.tee) < 0.15) return 'Put the tee on a platform, away from the walls.';
+    if (!stands(level.cup) || wallDistance(level, level.cup) < 0.5) return 'Put the cup on a platform, half a metre from any wall.';
+    if (level.tee[2] === level.cup[2] && Math.hypot(level.tee[0] - level.cup[0], level.tee[1] - level.cup[1]) < 0.6) return 'The tee and the cup are too close together.';
     for (const rail of level.rails) {
       if (rail.some((p, i) => i && Math.hypot(p[0] - rail[i - 1][0], p[1] - rail[i - 1][1]) < 0.1)) return 'Two points of a rail are on the same spot. Move them apart.';
     }
-    const covers = (p, reach) => level.posts.some((q) => Math.hypot(q.x - p[0], q.s - p[1]) < q.radius + reach)
-      || level.movers.some((m) => m.kind === 'spin' && Math.hypot(m.x - p[0], m.s - p[1]) < 0.26 + reach)
-      || level.blocks.some((q) => Math.abs(q.x - p[0]) < q.hx + reach && Math.abs(q.s - p[1]) < q.hs + reach);
+    const covers = (p, reach) => level.posts.some((q) => q.on === p[2] && Math.hypot(q.x - p[0], q.s - p[1]) < q.radius + reach)
+      || level.movers.some((m) => m.on === p[2] && m.kind === 'spin' && Math.hypot(m.x - p[0], m.s - p[1]) < 0.26 + reach)
+      || level.blocks.some((q) => q.on === p[2] && Math.abs(q.x - p[0]) < q.hx + reach && Math.abs(q.s - p[1]) < q.hs + reach);
     if (covers(level.tee, 0.13)) return 'Something is standing on the tee. Move it away.';
     if (covers(level.cup, 0.28)) return 'Something is standing on the cup. Move it away.';
     return null;
@@ -154,7 +277,10 @@ Golf.levels = (() => {
     const num = (v, low = -200, high = 200) => Number.isFinite(v) && v >= low && v <= high ? v : fail();
     const list = (v, max, each) => Array.isArray(v) && v.length <= max ? v.map(each) : fail();
     const point = (p) => Array.isArray(p) ? [num(p[0]), num(p[1])] : fail();
+    const label = (v) => Number.isInteger(v) && v > 0 && v < 1e6 ? v : undefined;
+    const stood = (p) => [...point(p), label(p[2])];
     const text = (v, max) => typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '';
+    const wall = (i, outline) => Number.isInteger(i) && i >= 0 && i < outline.length ? i : fail();
     const color = (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : fail();
     try {
       if (raw.format !== 1) fail();
@@ -164,30 +290,40 @@ Golf.levels = (() => {
       const level = {
         format: 1, name: text(raw.name, 30) || 'My level', par: Math.round(num(raw.par, 1, 20)), hint: text(raw.hint, 200),
         colors: { turf: [color(raw.colors.turf[0]), color(raw.colors.turf[1])], wood: Math.round(num(raw.colors.wood, 0, 0xffffff)) },
-        tee: point(raw.tee), cup: point(raw.cup),
+        tee: stood(raw.tee), cup: stood(raw.cup),
         ground: {
           path, base: num(g.base, -5, 10), slopes: list(g.slopes, 50, stretch), humps: list(g.humps, 50, stretch),
           bowl: g.bowl ? { x: num(g.bowl.x), s: num(g.bowl.s), r: num(g.bowl.r, 1.5, 50), depth: num(g.bowl.depth, -5, 5) } : null,
         },
-        areas: list(raw.areas, 60, ({ outline, open }) => ({
-          outline: list(outline, 200, point),
+        areas: list(raw.areas, 60, ({ id, outline, open, lift, flat, ramp }) => ({
+          id: label(id), outline: list(outline, 200, point),
           open: [...new Set(list(open || [], 200, (i) => Number.isInteger(i) && i >= 0 && i < outline.length ? i : fail()))],
+          lift: num(lift ?? 0, 0, 30), flat: flat === true,
+          ramp: ramp ? { from: wall(ramp.from, outline), to: ramp.to === null ? null : wall(ramp.to, outline), rise: num(ramp.rise, -30, 30) } : null,
         })),
-        posts: list(raw.posts, 200, (p) => ({ x: num(p.x), s: num(p.s), radius: num(p.radius, 0.05, 3) })),
-        blocks: list(raw.blocks, 200, (b) => ({ x: num(b.x), s: num(b.s), hx: num(b.hx, 0.05, 10), hs: num(b.hs, 0.05, 10) })),
+        posts: list(raw.posts, 200, (p) => ({ x: num(p.x), s: num(p.s), radius: num(p.radius, 0.05, 3), on: label(p.on) })),
+        blocks: list(raw.blocks, 200, (b) => ({ x: num(b.x), s: num(b.s), hx: num(b.hx, 0.05, 10), hs: num(b.hs, 0.05, 10), on: label(b.on) })),
         movers: list(raw.movers, 100, (m) => {
-          const at = { kind: m.kind, x: num(m.x), s: num(m.s), speed: num(m.speed, -6, 6) };
+          const at = { kind: m.kind, x: num(m.x), s: num(m.s), on: label(m.on), speed: num(m.speed, -6, 6) };
           if (m.kind === 'orbit') return { ...at, orbit: num(m.orbit, 0, 20), radius: num(m.radius, 0.05, 3), phase: num(m.phase) };
           const size = { hx: num(m.hx, 0.05, 10), hs: num(m.hs, 0.05, 10) };
           if (m.kind === 'spin') return { ...at, ...size };
           return m.kind === 'slide' ? { ...at, ...size, reach: num(m.reach ?? 0, 0, 20), reachS: num(m.reachS ?? 0, 0, 20) } : fail();
         }),
-        rails: list(raw.rails, 30, (rail) => list(rail, 100, (p) => [...point(p), num(p[2], -5, 20)])),
+        rails: list(raw.rails, 30, (rail) => list(rail, 100, (p) => [...point(p), num(p[2], -5, 40)])),
       };
+      // Older levels have no numbers on their platforms.
+      const used = new Set();
+      for (const a of level.areas) {
+        if (!a.id || used.has(a.id)) a.id = nextId(level);
+        used.add(a.id);
+      }
       if (level.areas.some((a) => a.outline.length < 3) || level.rails.some((r) => r.length < 2)) fail();
-      return level;
+      return settle(level);
     } catch { return null; }
   }
 
-  return { blank, fromHole, toHole, heightOf, inside, partner, same, copy, bounds, problem, clean };
+  const nextId = (level) => Math.max(0, ...level.areas.map((a) => a.id || 0)) + 1;
+
+  return { blank: () => settle(blank()), fromHole, toHole, heightOf, heights, below, settle, notice, isBridge, indexOn, nextId, within, partner, same, copy, bounds, badShape, problem, clean };
 })();

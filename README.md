@@ -31,11 +31,13 @@ Press **E** or choose **Level editor**. The plan is on the left and a live 3D pr
 - It opens on a copy of the hole you were playing. The menu at the top left starts an empty level, copies another hole, or opens a saved level. The nine holes themselves never change.
 - Drag the tee (T), the cup (C), corners, walls, posts, blocks, gates, spinners, moons and rail points. Arrow keys nudge what is selected, and Delete removes it.
 - **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y) go back and forth through every change since you opened the level. Reloading the page or opening another level clears the list.
-- Click a wall to take it away, add a corner, or extend the course from there. Click a piece to change its size or speed.
+- Click a wall to take it away, add a corner, or extend the course from there. Double-clicking a wall adds a corner too. Click a piece to change its size or speed.
+- To join two platforms, click a wall of one, choose **Connect to a platform**, and click a wall of the other. That makes a bridge, which becomes a ramp if they are at different heights.
+- Click the floor of a platform to set its **Height**, or to turn it into a **Ramp**. Platforms can go over and under each other, with a gap of at least 0.7 for the ball. **Add one above** makes a copy on top, and clicking the same spot again selects the one underneath.
 - **Test play** plays the level. Press **E** to go back to the editor.
 - **Save** keeps the level in this browser, on this computer. **Save to a file** makes a file you can back up, or open on another computer.
 
-Two things can't be done yet: changing hills (a copied hole keeps the hills it has, where they are), and playing your own levels with friends.
+At full power, the ball can climb about 3 metres. Two things can't be done yet: changing hills (a copied hole keeps the hills it has, where they are), and playing your own levels with friends.
 
 ## Changing the game
 
@@ -52,7 +54,7 @@ Everything saved becomes public when it is published.
 | File | What it does |
 | --- | --- |
 | `js/holes.js` | The holes, as data. Add a new one here |
-| `js/course.js` | Turns a hole into shapes |
+| `js/course.js` | Turns a hole into shapes, with one floor or several |
 | `js/physics.js` | Ball physics, jumping and default tuning |
 | `js/view.js` | Graphics and camera |
 | `js/hats.js` | Hats |

@@ -14,9 +14,8 @@ Golf.moverPose = function (m, time) {
 
 Golf.buildCourse = function (THREE, hole) {
   const WALL_THICKNESS = 0.25, WALL_HEIGHT = 0.35, GRID = 0.1;
+  const SLAB = 0.35; // thickness of a raised platform
   const { height } = hole;
-  const cup = { x: hole.cup[0], s: hole.cup[1], y: height(...hole.cup), radius: 0.28, depth: 0.45 };
-  const tee = { x: hole.tee[0], s: hole.tee[1] };
 
   function within(outline, x, s) {
     let hit = false;
@@ -28,8 +27,32 @@ Golf.buildCourse = function (THREE, hole) {
   }
   const inside = (x, s) => hole.areas.some((a) => within(a.outline, x, s));
 
+  // ---- Floors. A hole from holes.js is one floor with one height for every spot.
+  // A level from the editor can have a floor for each platform, over and under each other:
+  // hole.floors holds { height, raised } for each area, and things say which one they are on.
+  const floors = hole.floors
+    ? hole.floors.map((f, i) => ({ ...f, areas: [hole.areas[i]], inside: (x, s) => within(hole.areas[i].outline, x, s) }))
+    : [{ height, inside, raised: false, areas: hole.areas }];
+  const floorOf = (thing) => floors[thing.on ?? 0];
+  const heightOf = (thing, x = thing.x, s = thing.s) => floorOf(thing).height(x, s);
+  // The floor a ball at height y rests on or falls towards, or null if there is none.
+  function floorAt(x, s, y) {
+    if (!hole.floors) return inside(x, s) ? floors[0] : null;
+    let best = null, top = -Infinity;
+    for (const f of floors) {
+      if (!f.inside(x, s)) continue;
+      const h = f.height(x, s);
+      if (h > top && y > h - Golf.BALL_RADIUS / 3) { best = f; top = h; }
+    }
+    return best;
+  }
+  const tee = { x: hole.tee[0], s: hole.tee[1], on: hole.tee[2] };
+  tee.y = heightOf(tee);
+  const cup = { x: hole.cup[0], s: hole.cup[1], on: hole.cup[2], radius: 0.28, depth: 0.45 };
+  cup.y = heightOf(cup);
+
   // Unit normal of the ground, in world axes.
-  function normalAt(x, s) {
+  function normalAt(x, s, height = hole.height) {
     const e = 0.001;
     const dx = (height(x + e, s) - height(x - e, s)) / (2 * e);
     const ds = (height(x, s + e) - height(x, s - e)) / (2 * e);
@@ -37,54 +60,66 @@ Golf.buildCourse = function (THREE, hole) {
     return { x: -dx / length, y: 1 / length, z: ds / length };
   }
 
-  // ---- Turf, for drawing only: a fine grid that follows the ground. Its rough
-  // edges hide under the walls.
-  const floor = { positions: [], normals: [], indices: [] };
-  const known = new Map();
-  const vertex = (x, s) => {
-    const n = normalAt(x, s);
-    floor.positions.push(x, height(x, s), -s);
-    floor.normals.push(n.x, n.y, n.z);
-    return floor.positions.length / 3 - 1;
-  };
-  const gridVertex = (i, j) => {
-    const key = i + ',' + j;
-    if (!known.has(key)) known.set(key, vertex(i * GRID, j * GRID));
-    return known.get(key);
-  };
-  const all = hole.areas.flatMap((a) => a.outline);
-  const bounds = {
-    minX: Math.min(...all.map((p) => p[0])), maxX: Math.max(...all.map((p) => p[0])),
-    minS: Math.min(...all.map((p) => p[1])), maxS: Math.max(...all.map((p) => p[1])),
-  };
-  const cupI = Math.round(cup.x / GRID), cupJ = Math.round(cup.s / GRID), HALF = 5;
-  const nudge = GRID * 0.1;
-  for (let i = Math.floor(bounds.minX / GRID) - 1; i <= bounds.maxX / GRID; i++) {
-    for (let j = Math.floor(bounds.minS / GRID) - 1; j <= bounds.maxS / GRID; j++) {
-      if (i >= cupI - HALF && i < cupI + HALF && j >= cupJ - HALF && j < cupJ + HALF) continue;
-      const x0 = i * GRID + nudge, x1 = (i + 1) * GRID - nudge, s0 = j * GRID + nudge, s1 = (j + 1) * GRID - nudge;
-      if (!inside(x0, s0) && !inside(x1, s0) && !inside(x1, s1) && !inside(x0, s1)) continue;
-      const a = gridVertex(i, j), b = gridVertex(i + 1, j), c = gridVertex(i + 1, j + 1), d = gridVertex(i, j + 1);
-      floor.indices.push(a, b, c, a, c, d);
-    }
-  }
-
-  // A square patch with a round hole fills the space around the cup.
-  const SEGMENTS = 40, ring = [], h = HALF * GRID;
+  const SEGMENTS = 40, ring = [];
   for (let i = 0; i < SEGMENTS; i++) {
     const a = i / SEGMENTS * Math.PI * 2;
     ring.push([cup.x + Math.cos(a) * cup.radius, cup.s + Math.sin(a) * cup.radius]);
   }
-  const square = [[cup.x - h, cup.s - h], [cup.x + h, cup.s - h], [cup.x + h, cup.s + h], [cup.x - h, cup.s + h]];
-  const toV2 = (p) => new THREE.Vector2(p[0], p[1]);
-  const inner = ring.slice().reverse(), points = [...square, ...inner];
-  const base = floor.positions.length / 3;
-  points.forEach(([x, s]) => vertex(x, s));
-  for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(square.map(toV2), [inner.map(toV2)])) {
-    const [A, B, C] = [points[a], points[b], points[c]];
-    const ccw = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]) > 0;
-    floor.indices.push(base + a, base + (ccw ? b : c), base + (ccw ? c : b));
-  }
+
+  // ---- Turf, for drawing only: a fine grid that follows the ground. Its rough
+  // edges hide under the walls.
+  const boundsOf = (areas) => {
+    const all = areas.flatMap((a) => a.outline);
+    return {
+      minX: Math.min(...all.map((p) => p[0])), maxX: Math.max(...all.map((p) => p[0])),
+      minS: Math.min(...all.map((p) => p[1])), maxS: Math.max(...all.map((p) => p[1])),
+    };
+  };
+  const bounds = boundsOf(hole.areas);
+  const turfs = floors.map((f) => {
+    const { height, inside } = f, bounds = boundsOf(f.areas);
+    const floor = { positions: [], normals: [], indices: [], raised: f.raised };
+    const known = new Map();
+    const vertex = (x, s) => {
+      const n = normalAt(x, s, height);
+      floor.positions.push(x, height(x, s), -s);
+      floor.normals.push(n.x, n.y, n.z);
+      return floor.positions.length / 3 - 1;
+    };
+    const gridVertex = (i, j) => {
+      const key = i + ',' + j;
+      if (!known.has(key)) known.set(key, vertex(i * GRID, j * GRID));
+      return known.get(key);
+    };
+    // Leave room for the cup, in every floor that meets there.
+    const hasCup = f === floorOf(cup), atCup = hasCup || Math.abs(height(cup.x, cup.s) - cup.y) < 0.3;
+    const cupI = Math.round(cup.x / GRID), cupJ = Math.round(cup.s / GRID), HALF = 5;
+    const nudge = GRID * 0.1;
+    for (let i = Math.floor(bounds.minX / GRID) - 1; i <= bounds.maxX / GRID; i++) {
+      for (let j = Math.floor(bounds.minS / GRID) - 1; j <= bounds.maxS / GRID; j++) {
+        if (atCup && i >= cupI - HALF && i < cupI + HALF && j >= cupJ - HALF && j < cupJ + HALF) continue;
+        const x0 = i * GRID + nudge, x1 = (i + 1) * GRID - nudge, s0 = j * GRID + nudge, s1 = (j + 1) * GRID - nudge;
+        if (!inside(x0, s0) && !inside(x1, s0) && !inside(x1, s1) && !inside(x0, s1)) continue;
+        const a = gridVertex(i, j), b = gridVertex(i + 1, j), c = gridVertex(i + 1, j + 1), d = gridVertex(i, j + 1);
+        floor.indices.push(a, b, c, a, c, d);
+      }
+    }
+
+    // A square patch with a round hole fills the space around the cup.
+    if (!hasCup) return floor;
+    const h = HALF * GRID;
+    const square = [[cup.x - h, cup.s - h], [cup.x + h, cup.s - h], [cup.x + h, cup.s + h], [cup.x - h, cup.s + h]];
+    const toV2 = (p) => new THREE.Vector2(p[0], p[1]);
+    const inner = ring.slice().reverse(), points = [...square, ...inner];
+    const base = floor.positions.length / 3;
+    points.forEach(([x, s]) => vertex(x, s));
+    for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(square.map(toV2), [inner.map(toV2)])) {
+      const [A, B, C] = [points[a], points[b], points[c]];
+      const ccw = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]) > 0;
+      floor.indices.push(base + a, base + (ccw ? b : c), base + (ccw ? c : b));
+    }
+    return floor;
+  });
 
   // ---- Cup: a real hole with a wall and a bottom, so lip-outs happen naturally.
   const cupMesh = { positions: [], indices: [] };
@@ -98,8 +133,8 @@ Golf.buildCourse = function (THREE, hole) {
 
   // ---- Edges: a wall just outside the outline, or an open lip just inside it.
   const edges = [];
-  for (const { outline, open = [] } of hole.areas) {
-    const n = outline.length;
+  for (const [index, { outline, open = [] }] of hole.areas.entries()) {
+    const n = outline.length, floor = floors[hole.floors ? index : 0], { height } = floor;
     outline.forEach((a, i) => {
       const b = outline[(i + 1) % n], before = outline[(i + n - 1) % n], after = outline[(i + 2) % n];
       const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -126,7 +161,9 @@ Golf.buildCourse = function (THREE, hole) {
       }
       cuts.push(to);
       edges.push({
-        a, dir, out: [dir[1], -dir[0]], from, to, open: isOpen, low, high, sloped, ground,
+        a, dir, out: [dir[1], -dir[0]], length, from, to, open: isOpen, low, high, sloped, ground, floor: floors.indexOf(floor),
+        // The sides of a raised platform end at its underside. Others go down to the rock.
+        raised: floor.raised, bottom: floor.raised ? low - SLAB : -0.6,
         cuts: cuts.filter((c, k) => k === 0 || c - cuts[k - 1] > 1e-6),
       });
     });
@@ -144,15 +181,16 @@ Golf.buildCourse = function (THREE, hole) {
     for (let i = 3; i <= pieces; i += 18) {
       const p = line[i], along = line[i].clone().sub(line[i - 1]).setY(0).normalize();
       const feet = [-0.32, 0.32].map((side) => ({ x: p.x - along.z * side, s: -(p.z + along.x * side) }));
-      const drop = p.y - height(p.x, -p.z);
-      if (drop < 0.6 && feet.every((foot) => inside(foot.x, foot.s))) {
-        legs.push({ top: p.y, yaw: Math.atan2(along.x, along.z), x: p.x, s: -p.z, feet: feet.map((foot) => ({ ...foot, ground: height(foot.x, foot.s) })) });
+      const below = hole.floors ? floorAt(p.x, -p.z, p.y) : floors[0];
+      if (below && p.y - below.height(p.x, -p.z) < 0.6 && feet.every((foot) => below.inside(foot.x, foot.s) && p.y - below.height(foot.x, foot.s) > 0.05)) {
+        legs.push({ top: p.y, yaw: Math.atan2(along.x, along.z), x: p.x, s: -p.z, feet: feet.map((foot) => ({ ...foot, ground: below.height(foot.x, foot.s) })) });
       }
     }
   }
 
   return {
     ...hole, tee, cup, posts: hole.posts || [], blocks: hole.blocks || [], movers: hole.movers || [],
-    rails, legs, RAIL_RADIUS, LEG_RADIUS: 0.035, edges, floor, cupMesh, bounds, inside, normalAt, WALL_THICKNESS, WALL_HEIGHT, POST_HEIGHT: 0.6, MOVER_HEIGHT: 0.4,
+    layered: !!hole.floors, floors, floorAt, heightOf, SLAB,
+    rails, legs, RAIL_RADIUS, LEG_RADIUS: 0.035, edges, turfs, cupMesh, bounds, inside, normalAt, WALL_THICKNESS, WALL_HEIGHT, POST_HEIGHT: 0.6, MOVER_HEIGHT: 0.4,
   };
 };

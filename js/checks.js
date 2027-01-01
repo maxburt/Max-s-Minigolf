@@ -150,6 +150,56 @@ Golf.runChecks = async function (THREE, RAPIER) {
   await check('Balancing rides the whole corkscrew, and doing nothing falls off', steady && sim.events.some((e) => e.fell) && r.out,
     `without balancing: ${f(sim.events.find((e) => e.fell)?.distance ?? 0)} along`);
 
+  // ---- Platforms at different heights, as the level editor makes them: a ramp up to a
+  // deck that crosses over a road, and one side of the deck is open.
+  const box = (id, x0, s0, x1, s1, open, lift = 0, ramp = null) => ({ id, outline: [[x0, s0], [x1, s0], [x1, s1], [x0, s1]], open, lift, flat: true, ramp });
+  const stacked = (deck) => Golf.levels.toHole(Golf.levels.settle({
+    ...Golf.levels.blank(), tee: [0, 0, 1], cup: [7, 15, 4], areas: [
+      box(1, -1.5, -1.5, 1.5, 6, [2]), box(2, -1.5, 6, 1.5, 12, [0, 2], 0, { from: 0, to: 2, rise: deck }),
+      box(3, -1.5, 12, 1.5, 18, [0, 1], deck), box(4, -8, 13.5, 8, 16.5, []),
+    ],
+  }));
+  load(stacked(1.5));
+  r = play(0, 10.2, false);
+  const climbed = r;
+  sim.reset();
+  r = play(0, 4, false);
+  await check('A firm putt climbs the ramp onto the deck, and a weak one rolls back', climbed.end === 'rest' && !climbed.out && climbed.s > 12 && Math.abs(climbed.top - 1.5 - R) < 0.05 && r.s < 7,
+    `top ${f(climbed.top)}, stopped at ${f(climbed.s)}, weak one at ${f(r.s)}`);
+  sim.reset();
+  sim.placeAt(-6, 15, 0);
+  r = play(EAST, 6.3, false);
+  await check('A ball rolls under the deck', !r.out && r.x > 3 && r.top - R < 0.01, `reached x ${f(r.x)}, height ${f(r.low)} to ${f(r.top)}`);
+  sim.reset();
+  sim.placeAt(0, 15, 1.5);
+  r = play(EAST, 4, false);
+  await check('A ball drops off the open side of the deck onto the road', !r.out && r.x > 1.5 && Math.abs(sim.position.y - R) < 0.01, `landed at ${f(r.x)}, ${f(r.s)}, height ${f(sim.position.y)}`);
+  load(stacked(0.8));
+  let highest = 0;
+  for (let i = 0; i < 20; i++) {
+    sim.reset();
+    sim.placeAt(-3 + i * 0.1, 15, 0);
+    sim.putt(1, 0, 0.35);
+    for (let k = 0; k < 400; k++) {
+      if (k % 30 === 10) sim.jump();
+      sim.step();
+      if (Math.abs(sim.position.x) < 1.4) highest = Math.max(highest, sim.position.y);
+    }
+  }
+  await check('Jumping under a low deck does not go through it', highest + R <= 0.8 - course.SLAB + 0.03, `top of the ball at ${f(highest + R)}, underside at ${f(0.8 - course.SLAB)}`);
+  load(stacked(1.5));
+  let strays = 0, left2 = 0;
+  for (let i = 0; i < 200; i++) {
+    sim.reset();
+    const [x, s, y] = [[0, 0, 0], [0, 15, 1.5], [-5, 15, 0], [5, 15, 0]][i % 4];
+    sim.placeAt(x, s, y);
+    r = play(random() * Math.PI * 2, 2 + random() * 11, false);
+    if (r.out) left2++;
+    const on = course.floorAt(r.x, r.s, sim.position.y);
+    if (r.end === 'moving' || (r.end === 'rest' && (!on || Math.abs(sim.position.y - R - on.height(r.x, r.s)) > 0.03))) strays++;
+  }
+  await check('Random putts over and under the deck always come to rest on a platform', strays === 0, `${strays} of 200 stuck, ${left2} went out`);
+
   // ---- Every hole. tests.html?holes=1,2 checks only those.
   // How far each spot is from the cup along the road.
   function distances() {

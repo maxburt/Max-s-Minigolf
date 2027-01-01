@@ -1,5 +1,6 @@
 // The level editor: a plan you drag things around on, beside a live 3D preview.
-// The hills of a copied hole stay where they are. They can't be changed here yet.
+// Platforms can be raised, sloped, stacked and joined with bridges. The hills of a
+// copied hole stay where they are. They can't be changed here yet.
 window.Golf = window.Golf || {};
 
 Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
@@ -12,7 +13,8 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
   let height;               // its ground
   let selected = null;      // { kind, a, i }: what is selected, as indexes into the level
   let adding = null;        // the kind of piece the next click on the plan puts down
-  let drag = null, trouble = null;
+  let linking = null;       // { a, i }: the wall to connect, while choosing the other one
+  let drag = null, trouble = null, lastPress = null;
   const look = { x: 0, s: 0, scale: 0.05 };   // middle of the plan, and metres per pixel
   const focus = { x: 0, y: 0, z: 0 };          // what the 3D preview looks at
   let planStale = true, courseStale = true, cost = 0, builtAt = 0, clock = 0, shading = '';
@@ -59,7 +61,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     past = [];
     future = [];
     height = L.heightOf(level);
-    selected = adding = drag = null;
+    selected = adding = linking = drag = null;
     const b = L.bounds(level);
     Object.assign(focus, { x: (b.minX + b.maxX) / 2, y: 0, z: -(b.minS + b.maxS) / 2 });
     update();
@@ -112,47 +114,124 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
       setOpenings(level.areas[b], flags);
     }
   }
-  function addCorner(a, i) {
-    const { outline } = level.areas[a], p = outline[i], q = outline[(i + 1) % outline.length];
-    const middle = [fine((p[0] + q[0]) / 2), fine((p[1] + q[1]) / 2)];
+  // Every corner that is joined to this one by shared walls, as [platform, corner].
+  function joinedAt(from, a, spot) {
+    const seen = new Set([a]), found = [];
+    for (const b of seen) {
+      const { outline } = from.areas[b];
+      outline.forEach((p, k) => {
+        if (!L.same(p, spot)) return;
+        found.push([b, k]);
+        for (const e of [k, (k || outline.length) - 1]) { const other = L.partner(from, b, e); if (other) seen.add(other[0]); }
+      });
+    }
+    return found;
+  }
+  // Ramps know their walls by number, so the numbers follow when corners come and go.
+  function renumber(area, change) {
+    if (!area.ramp) return;
+    area.ramp.from = change(area.ramp.from);
+    if (area.ramp.to !== null) area.ramp.to = change(area.ramp.to);
+    if (area.ramp.from === area.ramp.to) area.ramp.to = null;
+  }
+  function addCorner(a, i, at) {
+    const { outline } = level.areas[a], p = outline[i], q = outline[(i + 1) % outline.length], dx = q[0] - p[0], ds = q[1] - p[1];
+    // Halfway, or at the point that was clicked, but not right beside another corner.
+    const k = at ? Math.min(0.9, Math.max(0.1, ((at.x - p[0]) * dx + (at.s - p[1]) * ds) / (dx * dx + ds * ds))) : 0.5;
+    const middle = [fine(p[0] + dx * k), fine(p[1] + ds * k)];
     for (const [b, j] of both(a, i)) {
       const area = level.areas[b], flags = openings(area);
       area.outline.splice(j + 1, 0, [...middle]);
       flags.splice(j + 1, 0, flags[j]);
       setOpenings(area, flags);
+      renumber(area, (n) => n > j ? n + 1 : n);
     }
     select({ kind: 'corner', a, i: i + 1 });
   }
   function removeCorner(a, i) {
-    const spot = level.areas[a].outline[i];
-    for (const area of level.areas) {
-      const j = area.outline.findIndex((p) => L.same(p, spot));
-      if (j < 0 || area.outline.length < 4) continue;
+    for (const [b, j] of joinedAt(level, a, level.areas[a].outline[i])) {
+      const area = level.areas[b];
+      if (area.outline.length < 4) continue;
       const flags = openings(area), last = (j || area.outline.length) - 1;
       flags[last] = flags[last] && flags[j];
       flags.splice(j, 1);
       area.outline.splice(j, 1);
       setOpenings(area, flags);
+      renumber(area, (n) => { n = n === j ? last : n; return n > j ? n - 1 : n; });
     }
   }
   function extend(a, i) {
     const { outline } = level.areas[a], p = outline[i], q = outline[(i + 1) % outline.length], size = Math.hypot(q[0] - p[0], q[1] - p[1]);
     const out = ([x, s]) => [snap(x + (q[1] - p[1]) / size * 3), snap(s - (q[0] - p[0]) / size * 3)];
+    const [x, s] = middle([p, q]), lift = Math.max(0, fine(heightsNow()[a](x, s)));
     setWall(a, i, false);
-    level.areas.push({ outline: [[...q], [...p], out(p), out(q)], open: [0] });
+    level.areas.push({ id: L.nextId(level), outline: [[...q], [...p], out(p), out(q)], open: [0], lift, flat: true, ramp: null });
     select({ kind: 'edge', a: level.areas.length - 1, i: 2 });
     // Show the new part if it is off the plan.
     const off = (v, mid, size) => Math.abs(v - mid) > size * look.scale / 2 - 0.5;
     if ([out(p), out(q)].some(([x, s]) => off(x, look.x, room.clientWidth) || off(s, look.s, room.clientHeight))) fit();
+  }
+  // A bridge between two walls. It slopes if they are at different heights.
+  function connect(a, i, b, j) {
+    const ends = (n, k) => { const { outline } = level.areas[n]; return [outline[k], outline[(k + 1) % outline.length]]; };
+    if (a === b) return toast('Choose a wall on another platform.');
+    if (L.partner(level, a, i) || L.partner(level, b, j)) return toast('One of those walls is already joined to a platform.');
+    const [p, q] = ends(a, i), [u, v] = ends(b, j), from = middle([p, q]), to = middle([u, v]);
+    const faces = ([c, d], [x, s], [tx, ts]) => (d[1] - c[1]) * (tx - x) - (d[0] - c[0]) * (ts - s) > 0;
+    const all = heightsNow(), low = fine(all[a](...from)), next = L.copy(level);
+    next.areas.push({
+      id: L.nextId(level), outline: [[...q], [...p], [...v], [...u]], open: [0, 2],
+      lift: Math.max(0, low), flat: true, ramp: { from: 0, to: 2, rise: fine(all[b](...to) - low) },
+    });
+    next.areas[a].open.push(i);
+    next.areas[b].open.push(j);
+    const shape = { ...next, areas: [next.areas.at(-1)], tee: null };
+    if (!faces([p, q], from, to) || !faces([u, v], to, from) || L.badShape(shape)) return toast('Those two walls need to face each other, with some space in between.');
+    level = next;
+    select({ kind: 'area', a: level.areas.length - 1 });
+    update();
   }
   function removeArea(a) {
     level.areas[a].outline.forEach((_, i) => { if (L.partner(level, a, i)) setWall(a, i, true); });
     level.areas.splice(a, 1);
   }
 
+  // ---- Heights
+  const heightsNow = (of = level) => L.heights(of, height);
+  const levelsAt = (x, s) => {
+    const all = heightsNow();
+    return level.areas.flatMap((area, a) => L.within(area.outline, x, s) ? [a] : []).sort((a, b) => all[b](x, s) - all[a](x, s));
+  };
+  // Changes platforms' heights, and takes the rails above them along.
+  function reshape(change) {
+    const old = heightsNow(), under = level.rails.map((rail) => rail.map(([x, s, y]) => L.below(level, old, x, s, y)));
+    change();
+    L.settle(level);
+    const now = heightsNow();
+    level.rails.forEach((rail, r) => rail.forEach((p, k) => {
+      const a = under[r][k];
+      if (a >= 0) p[2] = fine(p[2] + now[a](p[0], p[1]) - old[a](p[0], p[1]));
+    }));
+  }
+  function setRise(a, rise, from) {
+    reshape(() => {
+      const area = level.areas[a];
+      const joined = area.outline.findIndex((_, i) => L.partner(level, a, i));
+      if (area.flat) rise = Math.max(-area.lift, rise);
+      area.ramp = rise ? { from: from ?? area.ramp?.from ?? Math.max(0, joined), to: null, rise } : null;
+    });
+  }
+  function addAbove(a) {
+    const area = level.areas[a], [x, s] = middle(area.outline);
+    level.areas.push({ id: L.nextId(level), outline: L.copy(area.outline), open: [], lift: snap(Math.max(0, heightsNow()[a](x, s)) + 1.5), flat: true, ramp: null });
+    select({ kind: 'area', a: level.areas.length - 1 });
+    update();
+  }
+
   // ---- Adding and removing
   function place(kind, x, s) {
     [x, s] = [snap(x), snap(s)];
+    const on = levelsAt(x, s)[0], top = on === undefined ? null : heightsNow()[on](x, s);
     const put = (list, thing, name) => { level[list].push(thing); select({ kind: name, i: level[list].length - 1 }); };
     if (kind === 'post') put('posts', { x, s, radius: 0.3 }, 'post');
     if (kind === 'block') put('blocks', { x, s, hx: 0.7, hs: 0.15 }, 'block');
@@ -164,11 +243,16 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
       put('movers', ring ? { ...ring, phase: fine(ring.phase + 2.094) } : { kind: 'orbit', x, s, orbit: 1.35, radius: 0.24, phase: 0, speed: 0.8 }, 'mover');
     }
     if (kind === 'rail') {
-      level.rails.push([[0, 0.32], [2, 0.5], [4, 0.35]].map(([d, up]) => [x, snap(s + d), fine(height(x, snap(s + d)) + up)]));
+      level.rails.push([[0, 0.32], [2, 0.5], [4, 0.35]].map(([d, up]) => {
+        const at = levelsAt(x, snap(s + d))[0];
+        return [x, snap(s + d), fine((at === undefined ? top ?? 0 : heightsNow()[at](x, snap(s + d))) + up)];
+      }));
       select({ kind: 'rail', a: level.rails.length - 1, i: 0 });
     }
     if (kind === 'platform') {
-      level.areas.push({ outline: [[-2, -2], [2, -2], [2, 2], [-2, 2]].map(([dx, ds]) => [snap(x + dx), snap(s + ds)]), open: [] });
+      // On top of another platform, it goes above it.
+      const lift = top === null ? 0 : snap(Math.max(0, top) + 1.5);
+      level.areas.push({ id: L.nextId(level), lift, flat: true, ramp: null, outline: [[-2, -2], [2, -2], [2, 2], [-2, 2]].map(([dx, ds]) => [snap(x + dx), snap(s + ds)]), open: [] });
       select({ kind: 'area', a: level.areas.length - 1 });
     }
     update();
@@ -197,12 +281,14 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
   }
 
   // ---- Moving. Always worked out from the level as it was when the drag began.
-  function moveSpot(next, from, to) {
-    for (const area of next.areas) for (const p of area.outline) if (L.same(p, from)) p.splice(0, 2, ...to);
-  }
-  function movePoint(p, dx, ds) {
-    const x = snap(p[0] + dx), s = snap(p[1] + ds), up = p[2] - height(p[0], p[1]);
-    return p.length > 2 ? [x, s, fine(height(x, s) + up)] : [x, s];
+  const movePoint = (p, dx, ds) => [snap(p[0] + dx), snap(p[1] + ds), ...p.slice(2)];
+  // Rail points keep their distance from the platform below, if there is one.
+  function moveRail(start, next, p, dx, ds) {
+    const [x, s, y] = movePoint(p, dx, ds), old = heightsNow(start), now = heightsNow(next);
+    const was = L.below(start, old, p[0], p[1], y), is = L.below(next, now, x, s, y + 0.5);
+    if (is < 0) return [x, s, y];
+    const floor = now[is](x, s);
+    return [x, s, fine(was < 0 ? Math.max(y, floor + 0.1) : floor + y - old[was](p[0], p[1]))];
   }
   const moveThing = (o, dx, ds) => Object.assign(o, { x: snap(o.x + dx), s: snap(o.s + ds) });
   function moved(start, what, dx, ds, at) {
@@ -210,21 +296,25 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     if (kind === 'tee' || kind === 'cup') next[kind] = movePoint(start[kind], dx, ds);
     if (kind === 'post') moveThing(next.posts[i], dx, ds);
     if (kind === 'block') moveThing(next.blocks[i], dx, ds);
-    if (kind === 'rail') next.rails[a][i] = movePoint(start.rails[a][i], dx, ds);
-    if (kind === 'line') next.rails[a] = start.rails[a].map((p) => movePoint(p, dx, ds));
-    if (kind === 'corner') { const p = start.areas[a].outline[i]; moveSpot(next, p, movePoint(p, dx, ds)); }
+    if (kind === 'rail') next.rails[a][i] = moveRail(start, start, start.rails[a][i], dx, ds);
+    if (kind === 'line') next.rails[a] = start.rails[a].map((p) => moveRail(start, start, p, dx, ds));
+    if (kind === 'corner') {
+      const p = start.areas[a].outline[i], to = movePoint(p, dx, ds);
+      for (const [b, k] of joinedAt(start, a, p)) next.areas[b].outline[k] = [...to];
+    }
     if (kind === 'edge' || kind === 'move') {
       // Whole steps, so the walls keep their shape.
       const { outline } = start.areas[a], [x, s] = [snap(dx), snap(ds)];
       const corners = kind === 'move' ? outline : [outline[i], outline[(i + 1) % outline.length]];
-      // Move every corner once, even where one lands on another's old spot.
-      const spots = next.areas.flatMap((area) => area.outline).filter((p) => corners.some((c) => L.same(c, p)));
-      spots.forEach((p) => p.splice(0, 2, fine(p[0] + x), fine(p[1] + s)));
+      for (const c of corners) for (const [b, k] of joinedAt(start, a, c)) {
+        const p = start.areas[b].outline[k];
+        next.areas[b].outline[k] = [fine(p[0] + x), fine(p[1] + s)];
+      }
       if (kind === 'move') {
-        const on = (px, ps) => L.inside({ areas: [start.areas[a]] }, px, ps);
-        for (const k of ['tee', 'cup']) if (on(...start[k])) next[k] = movePoint(start[k], x, s);
-        for (const o of [...next.posts, ...next.blocks, ...next.movers]) if (on(o.x, o.s)) moveThing(o, x, s);
-        next.rails = start.rails.map((rail) => rail.map((p) => on(p[0], p[1]) ? movePoint(p, x, s) : p));
+        const on = start.areas[a].id, all = heightsNow(start);
+        for (const k of ['tee', 'cup']) if (start[k][2] === on) next[k] = movePoint(start[k], x, s);
+        for (const o of [...next.posts, ...next.blocks, ...next.movers]) if (o.on === on) moveThing(o, x, s);
+        next.rails = start.rails.map((rail) => rail.map((p) => L.below(start, all, ...p) === a ? moveRail(start, next, p, x, s) : p));
       }
     }
     if (kind === 'hub') {
@@ -236,38 +326,49 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
       if (m.kind !== 'orbit') moveThing(m, dx, ds);
       else if (at) Object.assign(m, { orbit: Math.min(10, Math.max(0.3, fine(Math.round(Math.hypot(at.x - m.x, at.s - m.s) * 20) / 20))), phase: fine(Math.atan2(at.s - m.s, at.x - m.x)) });
     }
-    return next;
+    return L.settle(next);
   }
   // The middle of what is selected, for the arrow in the preview.
   function spotOf(what) {
     const { kind, a, i } = what;
-    if (kind === 'tee' || kind === 'cup') return level[kind];
-    if (kind === 'rail' || kind === 'line') return level.rails[a][i ?? 0];
+    if (kind === 'tee' || kind === 'cup') return level[kind].slice(0, 2);
+    if (kind === 'rail' || kind === 'line') return level.rails[a][i ?? 0].slice(0, 2);
     if (kind === 'corner') return level.areas[a].outline[i];
     if (kind === 'area' || kind === 'move') return middle(level.areas[a].outline);
     if (kind === 'edge') { const o = level.areas[a].outline; return middle([o[i], o[(i + 1) % o.length]]); }
     const o = level[{ post: 'posts', block: 'blocks', mover: 'movers', hub: 'movers' }[kind]][i];
     return o.kind === 'orbit' && kind === 'mover' ? [o.x + Math.cos(o.phase) * o.orbit, o.s + Math.sin(o.phase) * o.orbit] : [o.x, o.s];
   }
+  const thingOf = ({ kind, i }) => level[{ post: 'posts', block: 'blocks', mover: 'movers', hub: 'movers' }[kind]]?.[i];
+  function heightAt(what) {
+    const { kind, a, i } = what, [x, s] = spotOf(what);
+    if (kind === 'rail') return level.rails[a][i][2];
+    const on = kind === 'tee' || kind === 'cup' ? level[kind][2] : thingOf(what)?.on;
+    return heightsNow()[a ?? L.indexOn(level, on)](x, s);
+  }
   const middle = (points) => [0, 1].map((k) => points.reduce((sum, p) => sum + p[k], 0) / points.length);
 
   // ---- The plan. s points up the screen, so it is drawn with y = -s.
   function shade() {
     // The higher the ground, the lighter it is.
-    const { slopes, humps, bowl } = level.ground;
     shading = '';
-    if (!slopes.length && !humps.length && !bowl) return;
+    if (!L.toHole(level).floors && !level.ground.slopes.length && !level.ground.humps.length && !level.ground.bowl) return;
     const b = L.bounds(level), step = 0.25, wide = Math.min(300, Math.ceil((b.maxX - b.minX) / step)), tall = Math.min(300, Math.ceil((b.maxS - b.minS) / step));
     if (!(wide > 0 && tall > 0)) return;
-    const heights = [];
-    for (let j = 0; j < tall; j++) for (let i = 0; i < wide; i++) heights.push(height(b.minX + (i + 0.5) * step, b.maxS - (j + 0.5) * step));
+    const heights = new Array(wide * tall).fill(-Infinity), all = heightsNow();
+    level.areas.forEach((area, a) => {
+      for (let n = 0; n < heights.length; n++) {
+        const x = b.minX + (n % wide + 0.5) * step, s = b.maxS - (Math.floor(n / wide) + 0.5) * step;
+        if (L.within(area.outline, x, s)) heights[n] = Math.max(heights[n], all[a](x, s));
+      }
+    });
     let low = Infinity, high = -Infinity;
-    for (const h of heights) { low = Math.min(low, h); high = Math.max(high, h); }
+    for (const h of heights) if (h > -Infinity) { low = Math.min(low, h); high = Math.max(high, h); }
     const c = document.createElement('canvas');
     c.width = wide; c.height = tall;
     const g = c.getContext('2d'), pixels = g.createImageData(wide, tall);
     heights.forEach((h, i) => {
-      pixels.data.set([255, 255, 255, high - low < 0.01 ? 0 : (h - low) / (high - low) * 120], i * 4);
+      pixels.data.set([255, 255, 255, high - low < 0.01 || h === -Infinity ? 0 : (h - low) / (high - low) * 120], i * 4);
     });
     g.putImageData(pixels, 0, 0);
     shading = `<image href="${c.toDataURL()}" x="${b.minX}" y="${-b.maxS}" width="${wide * step}" height="${tall * step}" clip-path="url(#floors)" pointer-events="none"/>`;
@@ -282,13 +383,31 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     const out = [`<defs><pattern id="metre" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M0 0H1M0 0V1" stroke="#fff" stroke-opacity=".09" stroke-width="${k}"/></pattern>
       <clipPath id="floors">${level.areas.map((a) => `<polygon points="${points(a.outline)}"/>`).join('')}</clipPath></defs>
       <rect x="${look.x - w / 2}" y="${-look.s - h / 2}" width="${w}" height="${h}" fill="url(#metre)"/>`];
-    level.areas.forEach((area, a) => out.push(`<polygon data-k="area:${a}" class="floor${isOn('area', a)}" points="${points(area.outline)}" fill="${level.colors.turf[0]}"/>`));
+    const all = heightsNow(), middles = level.areas.map((area) => middle(area.outline));
+    // Higher platforms go on top.
+    const order = level.areas.map((_, a) => a).sort((a, b) => all[a](...middles[a]) - all[b](...middles[b]));
+    order.forEach((a) => out.push(`<polygon data-k="area:${a}" class="floor${isOn('area', a)}" points="${points(level.areas[a].outline)}" fill="${level.colors.turf[0]}"/>`));
     out.push(shading);
     level.areas.forEach(({ outline, open }, a) => outline.forEach((p, i) => {
       const q = outline[(i + 1) % outline.length], line = `x1="${p[0]}" y1="${-p[1]}" x2="${q[0]}" y2="${-q[1]}"`;
       const way = open.includes(i) ? `stroke="#fff6e6" stroke-opacity=".55" stroke-width="${2 * k}" stroke-dasharray="${5 * k}"` : `stroke="${wood}" stroke-width="${Math.max(0.2, 3 * k)}"`;
       out.push(`<line ${line} class="edge${isOn('edge', a, i)}" ${way}/><line ${line} data-k="edge:${a}:${i}" class="grab" stroke-width="${Math.max(0.25, 14 * k)}"/>`);
     }));
+    // Raised platforms show their height, and ramps an arrow that points uphill.
+    level.areas.forEach((area, a) => {
+      if (!area.lift && !area.ramp) return;
+      const [x, s] = middles[a], { ramp } = area, from = ramp && wallMiddle(a, ramp.from);
+      const to = ramp && (ramp.to !== null ? wallMiddle(a, ramp.to) : [2 * x - from[0], 2 * s - from[1]]);
+      let text = all[a](x, s).toFixed(1);
+      if (ramp) {
+        const [low, high] = ramp.rise < 0 ? [to, from] : [from, to], part = (k) => [low[0] + (high[0] - low[0]) * k, low[1] + (high[1] - low[1]) * k];
+        const p = part(0.15), q = part(0.85), turn = Math.atan2(-(q[1] - p[1]), q[0] - p[0]) * 180 / Math.PI;
+        if (Math.abs(ramp.rise) > 0.05) out.push(`<path class="uphill" d="M${p[0]} ${-p[1]}L${q[0]} ${-q[1]}" stroke-width="${2 * k}"/><path class="uphill" transform="translate(${q[0]} ${-q[1]}) rotate(${turn}) scale(${k})" d="M-9-6 0 0-9 6" stroke-width="2"/>`);
+        text = `${all[a](...from).toFixed(1)} to ${all[a](...to).toFixed(1)}`;
+      }
+      out.push(`<text class="height" x="${x}" y="${-s - 16 * k}" font-size="${13 * k}" stroke-width="${3 * k}">${text} m</text>`);
+    });
+    if (linking) { const [p, q] = ((o) => [o[linking.i], o[(linking.i + 1) % o.length]])(level.areas[linking.a].outline); out.push(`<line class="edge on" x1="${p[0]}" y1="${-p[1]}" x2="${q[0]}" y2="${-q[1]}" stroke-width="${6 * k}"/>`); }
     level.blocks.forEach((b, i) => out.push(`<rect data-k="block::${i}" class="piece${isOn('block', undefined, i)}" x="${b.x - b.hx}" y="${-b.s - b.hs}" width="${b.hx * 2}" height="${b.hs * 2}" fill="${wood}"/>`));
     level.posts.forEach((p, i) => out.push(`<circle data-k="post::${i}" class="piece${isOn('post', undefined, i)}" cx="${p.x}" cy="${-p.s}" r="${p.radius}" fill="#38537a"/>`));
     level.movers.forEach((m, i) => {
@@ -316,12 +435,14 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     mark('cup', 'C', '#ffc24d');
     mark('tee', 'T', '#fffaf0');
     const handle = (key, [x, s]) => out.push(`<g data-k="${key}" class="handle"><circle cx="${x}" cy="${-s}" r="${12 * k}"/><path transform="translate(${x} ${-s}) scale(${k})" d="M0-8V8M-8 0H8M-3-5 0-8 3-5M-3 5 0 8 3 5M-5-3-8 0-5 3M5-3 8 0 5 3"/></g>`);
+    if (selected?.kind === 'area') out.push(`<polygon class="floor on" points="${points(level.areas[selected.a].outline)}" fill="none" pointer-events="none"/>`);
     if (selected?.kind === 'area') handle(`move:${selected.a}`, middle(level.areas[selected.a].outline));
     if (selected?.kind === 'mover' && level.movers[selected.i].kind === 'orbit') handle(`hub::${selected.i}`, spotOf({ kind: 'hub', i: selected.i }));
     plan.setAttribute('viewBox', `${look.x - w / 2} ${-look.s - h / 2} ${w} ${h}`);
     plan.innerHTML = out.join('');
-    plan.classList.toggle('adding', !!adding);
+    plan.classList.toggle('adding', !!adding || !!linking);
   }
+  const wallMiddle = (a, i) => { const { outline } = level.areas[a]; return middle([outline[i], outline[(i + 1) % outline.length]]); };
   function fit() {
     const b = L.bounds(level), pad = 1.5;
     look.x = (b.minX + b.maxX) / 2;
@@ -352,6 +473,19 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     }
     const key = e.button === 0 && e.target.closest('[data-k]')?.dataset.k, [kind, a, i] = key ? key.split(':') : [];
     const what = kind ? { kind, a: a ? Number(a) : undefined, i: i ? Number(i) : undefined } : null;
+    if (linking) {
+      const from = linking;
+      linking = null;
+      if (kind === 'edge') connect(from.a, from.i, what.a, what.i);
+      return refresh();
+    }
+    // A double-click on a wall puts a corner there.
+    const again = kind === 'edge' && lastPress?.key === key && e.timeStamp - lastPress.time < 400 && Math.hypot(e.clientX - lastPress.x, e.clientY - lastPress.y) < 6;
+    lastPress = again ? null : { key, time: e.timeStamp, x: e.clientX, y: e.clientY };
+    if (again) {
+      addCorner(what.a, what.i, at);
+      return update();
+    }
     const pan = !what || kind === 'area';
     drag = { id: e.pointerId, button: e.button, what, pan, at, x: e.clientX, y: e.clientY, far: false, start: L.copy(level), middle: { ...look } };
     plan.setPointerCapture(e.pointerId);
@@ -378,9 +512,13 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
   });
   plan.addEventListener('pointerup', (e) => {
     if (!drag || drag.id !== e.pointerId) return;
-    const { pan, far, what, button } = drag;
+    const { pan, far, what, button, at } = drag;
     drag = null;
-    if (pan && !far && button === 0) select(what);
+    if (pan && !far && button === 0) {
+      // Clicking the same spot again selects the platform underneath.
+      const stack = what ? levelsAt(at.x, at.s) : [], now = selected?.kind === 'area' ? stack.indexOf(selected.a) : -1;
+      select(stack.length > 1 ? { kind: 'area', a: stack[(now + 1) % stack.length], i: undefined } : what);
+    }
     if (!pan && far) update();
   });
   plan.addEventListener('pointercancel', () => {
@@ -426,6 +564,14 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
   function showPanel() {
     const show = (title, ...rest) => panel.replaceChildren(make('h2', { textContent: title }), ...rest);
     const gone = (label) => row(button(label, remove, 'quiet'));
+    // With platforms over each other, a thing can be on any of them.
+    const onLevel = (on, set) => {
+      const [x, s] = spotOf(selected.kind === 'mover' ? { ...selected, kind: 'hub' } : selected), stack = levelsAt(x, s);
+      if (stack.length < 2) return [];
+      const now = stack.findIndex((n) => level.areas[n].id === on), next = stack[(now + 1) % stack.length];
+      return [row(button(`Move to the platform ${now === stack.length - 1 ? 'on top' : 'below'}`, () => { set(level.areas[next].id); update(); }))];
+    };
+    const thing = selected && thingOf(selected), level2 = () => onLevel(thing.on, (v) => { thingOf(selected).on = v; });
     if (!selected) {
       const { colors } = level;
       return show('This level',
@@ -442,28 +588,40 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
         }, 'quiet')] : []), ...(id ? [button('Delete level', removeLevel, 'quiet')] : [])));
     }
     const { kind, a, i } = selected;
-    if (kind === 'tee') return show('Tee', note('Where the ball starts. Drag it on the plan.'));
-    if (kind === 'cup') return show('Cup', note('Drag it on the plan. It needs half a metre of room on every side.'));
-    if (kind === 'area') return show('Platform', note('Drag the round handle to move it with everything on it.'), gone('Delete platform'));
+    const marker = () => onLevel(level[kind][2], (v) => { level[kind][2] = v; });
+    if (kind === 'tee') return show('Tee', note('Where the ball starts. Drag it on the plan.'), ...marker());
+    if (kind === 'cup') return show('Cup', note('Drag it on the plan. It needs half a metre of room on every side.'), ...marker());
+    if (kind === 'area') {
+      const area = level.areas[a];
+      if (L.isBridge(area)) return show('Bridge', note('It joins two platforms, and its ends follow their heights. Change the height of either platform to make it steeper or flatter.'), gone('Delete bridge'));
+      return show('Platform',
+        slider('Height', 0, 10, 0.1, round2(area.lift), (v) => reshape(() => { const own = level.areas[a]; own.lift = v; if (own.flat && own.ramp) own.ramp.rise = Math.max(-v, own.ramp.rise); })),
+        slider('Ramp', -4, 4, 0.1, round2(area.ramp?.rise ?? 0), (v) => setRise(a, v)),
+        note('Ramp is how much it climbs from one side to the other. The arrow on the plan points uphill.'),
+        row(button('Turn ramp', () => { setRise(a, area.ramp?.rise || 1, area.ramp ? (area.ramp.from + 1) % area.outline.length : undefined); update(); }), button('Add one above', () => addAbove(a))),
+        note('Drag the round handle to move it with everything on it. Click again to select a platform underneath.'), gone('Delete platform'));
+    }
     if (kind === 'corner') return show('Corner', note('Drag it on the plan.'), gone('Remove corner'));
     if (kind === 'edge') {
       const joined = L.partner(level, a, i), open = level.areas[a].open.includes(i), box = make('input', { type: 'checkbox', checked: !open });
       box.onchange = () => { setWall(a, i, box.checked); update(); };
       return show('Edge', make('label', { className: 'check' }, box, 'Wall here'),
         note(joined ? 'Two platforms meet here. Without a wall, the ball rolls across.' : 'Without a wall, the ball can fall off here.'),
-        row(button('Add a corner', () => { addCorner(a, i); update(); }), ...(joined ? [] : [button('Extend from here', () => { extend(a, i); update(); })])));
+        row(button('Add a corner', () => { addCorner(a, i); update(); }), ...(joined ? [] : [button('Extend from here', () => { extend(a, i); update(); }),
+          button('Connect to a platform', () => { linking = { a, i }; refresh(); })])),
+        ...(joined ? [] : [note('Connect makes a bridge to a wall of another platform. It becomes a ramp if their heights differ.')]));
     }
     if (kind === 'post') {
       const p = level.posts[i];
-      return show('Post', slider('Size', 0.1, 1.5, 0.05, p.radius, (v) => { level.posts[i].radius = v; }), gone('Delete post'));
+      return show('Post', slider('Size', 0.1, 1.5, 0.05, p.radius, (v) => { level.posts[i].radius = v; }), ...level2(), gone('Delete post'));
     }
     if (kind === 'block') {
       const b = level.blocks[i];
       return show('Block', slider('Width', 0.2, 6, 0.1, round2(b.hx * 2), (v) => { level.blocks[i].hx = v / 2; }),
-        slider('Length', 0.2, 6, 0.1, round2(b.hs * 2), (v) => { level.blocks[i].hs = v / 2; }), gone('Delete block'));
+        slider('Length', 0.2, 6, 0.1, round2(b.hs * 2), (v) => { level.blocks[i].hs = v / 2; }), ...level2(), gone('Delete block'));
     }
     if (kind === 'rail') {
-      const rail = level.rails[a], [x, s, y] = rail[i];
+      const rail = level.rails[a], [x, s, y] = rail[i], all = heightsNow(), on = L.below(level, all, x, s, y), floor = on < 0 ? 0 : all[on](x, s);
       const add = () => {
         // Halfway to the next point, or a little further on from the last one.
         const p = rail[i], q = rail[i + 1], last = rail[i - 1];
@@ -473,8 +631,8 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
         update();
       };
       return show(`Rail, point ${i + 1} of ${rail.length}`,
-        slider('Height', 0.1, 3, 0.05, round2(y - height(x, s)), (v) => { const p = level.rails[a][i]; p[2] = fine(height(p[0], p[1]) + v); }),
-        note('Height is above the ground. A jump reaches 0.45. In the game, rails only show when the ball is near.'),
+        slider('Height', 0.1, Math.max(3, Math.ceil(y - floor + 1)), 0.05, round2(y - floor), (v) => { level.rails[a][i][2] = fine(floor + v); }),
+        note('Height is above the platform below it, or above zero. A jump reaches 0.45. In the game, rails only show when the ball is near.'),
         row(button('Add a point', add), button('Remove point', remove, 'quiet')),
         row(button('Delete rail', () => { level.rails.splice(a, 1); selected = null; update(); }, 'quiet')));
     }
@@ -484,10 +642,10 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
       const long = m.hs > m.hx || (m.hs === m.hx && m.reachS > m.reach) ? ['hs', 'reachS'] : ['hx', 'reach'];
       return show('Moving gate', slider('Width', 0.4, 4, 0.1, round2(m[long[0]] * 2), (v) => { own()[long[0]] = v / 2; }),
         slider('Travel', 0, 5, 0.1, m[long[1]], (v) => { own()[long[1]] = v; }), speed,
-        row(button('Turn', () => { Object.assign(own(), { hx: m.hs, hs: m.hx, reach: m.reachS, reachS: m.reach }); update(); }), button('Delete gate', remove, 'quiet')));
+        row(button('Turn', () => { Object.assign(own(), { hx: m.hs, hs: m.hx, reach: m.reachS, reachS: m.reach }); update(); }), button('Delete gate', remove, 'quiet')), ...level2());
     }
-    if (m.kind === 'spin') return show('Spinner', slider('Width', 0.6, 6, 0.1, round2(m.hx * 2), (v) => { own().hx = v / 2; }), speed, note('Below zero, it turns the other way.'), gone('Delete spinner'));
-    return show('Moon', slider('Size', 0.1, 1, 0.02, m.radius, (v) => { own().radius = v; }), speed, note('Drag the moon to change its circle. Drag the round handle to move every moon around it.'), gone('Delete moon'));
+    if (m.kind === 'spin') return show('Spinner', slider('Width', 0.6, 6, 0.1, round2(m.hx * 2), (v) => { own().hx = v / 2; }), speed, note('Below zero, it turns the other way.'), ...level2(), gone('Delete spinner'));
+    return show('Moon', slider('Size', 0.1, 1, 0.02, m.radius, (v) => { own().radius = v; }), speed, note('Drag the moon to change its circle. Drag the round handle to move every moon around it.'), ...level2(), gone('Delete moon'));
   }
 
   // ---- Keeping everything up to date
@@ -500,8 +658,11 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
   function refresh() {
     planStale = courseStale = true;
     trouble = L.problem(level);
-    $('editorHelp').textContent = trouble ?? (adding ? 'Click on the plan to put it there. Esc cancels.' : 'Drag things to move them. Drag the floor to look around, and scroll to zoom. Click a wall, corner or piece to change it.');
+    const doing = linking ? 'Click the wall to connect it to, on another platform. Esc cancels.' : adding ? 'Click on the plan to put it there. Esc cancels.' : null;
+    const warning = trouble || doing || drag ? null : L.notice(level);
+    $('editorHelp').textContent = trouble ?? doing ?? warning ?? 'Drag things to move them. Drag the floor to look around, and scroll to zoom. Click a wall, corner or floor to change it. Double-click a wall to add a corner.';
     $('editorHelp').classList.toggle('trouble', !!trouble);
+    $('editorHelp').classList.toggle('warning', !!warning);
     $('testLevel').disabled = !!trouble;
   }
   // Once a change is finished.
@@ -511,6 +672,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     showPicker();
   }
   function update(sameStep) {
+    L.settle(level);
     shade();
     refresh();
     showPanel();
@@ -542,6 +704,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     });
   function setAdding(kind) {
     adding = kind;
+    linking = null;
     tools.forEach(([other, b]) => b.setAttribute('aria-pressed', other === kind));
     plan.classList.toggle('adding', !!kind);
     refresh();
@@ -590,13 +753,13 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
       }
       let marked = null;
       if (selected) {
-        const [x, s] = spotOf(selected), y = height(x, s);
+        const [x, s] = spotOf(selected), y = heightAt(selected);
         Object.assign(focus, { x, y, z: -s });
         marked = { x, y: y + 1.5 + Math.sin(clock * 4) * 0.1, z: -s };
       }
       view.inspect(focus, marked);
       const [x, s] = level.tee;
-      view.render({ x, y: height(x, s) + Golf.BALL_RADIUS, z: -s }, { x: 0, y: 0, z: 0, w: 1 }, dt, clock);
+      view.render({ x, y: heightAt({ kind: 'tee' }) + Golf.BALL_RADIUS, z: -s }, { x: 0, y: 0, z: 0, w: 1 }, dt, clock);
     },
     key(e) {
       const on = e.target;
@@ -610,7 +773,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
       if (e.altKey) return;
       if (on.matches('select, input:not([type=range])')) return;
       const nudge = { ArrowLeft: [-0.1, 0], ArrowRight: [0.1, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1] }[e.key];
-      if (e.key === 'Escape') { if (adding) setAdding(null); else select(null); }
+      if (e.key === 'Escape') { if (adding || linking) setAdding(null); else select(null); }
       if ((e.key === 'Delete' || e.key === 'Backspace') && !e.repeat && !drag) { e.preventDefault(); remove(); }
       if (nudge && selected && !drag && on.type !== 'range') {
         e.preventDefault();

@@ -13,7 +13,7 @@ Golf.DEFAULT_TUNING = {
 
 Golf.createSim = function (RAPIER, course, tuning) {
   const R = Golf.BALL_RADIUS, DT = 1 / 120, FLOOR_BOUNCE = 0.25;
-  const { cup, height } = course;
+  const { cup, heightOf } = course;
   const world = new RAPIER.World({ x: 0, y: -tuning.gravity, z: 0 });
   world.timestep = DT;
 
@@ -34,7 +34,7 @@ Golf.createSim = function (RAPIER, course, tuning) {
     // A lip sits inside an open edge, just under the turf, and is the face a
     // ball hits if it falls short. A wall sits outside its edge.
     const top = e.open ? e.low - 0.05 : e.high + course.WALL_HEIGHT;
-    const bottom = -0.6, mid = (e.from + e.to) / 2, t = course.WALL_THICKNESS / 2, side = e.open ? -t : t;
+    const bottom = e.bottom, mid = (e.from + e.to) / 2, t = course.WALL_THICKNESS / 2, side = e.open ? -t : t;
     const collider = world.createCollider(
       RAPIER.ColliderDesc.cuboid((e.to - e.from) / 2, (top - bottom) / 2, t)
         .setTranslation(e.a[0] + e.dir[0] * mid + e.out[0] * side, (top + bottom) / 2, -(e.a[1] + e.dir[1] * mid + e.out[1] * side))
@@ -42,15 +42,15 @@ Golf.createSim = function (RAPIER, course, tuning) {
         .setFriction(0));
     bouncy.push(collider);
     // A wall beside a slope is one tall box, so it has no joints to catch on.
-    if (e.sloped) slopedWalls.push(collider);
+    if (e.sloped && !(course.layered && e.open)) slopedWalls.push({ e, collider });
   }
   for (const p of course.posts) {
     bouncy.push(world.createCollider(RAPIER.ColliderDesc.cylinder(course.POST_HEIGHT / 2, p.radius)
-      .setTranslation(p.x, height(p.x, p.s) + course.POST_HEIGHT / 2, -p.s).setFriction(0)));
+      .setTranslation(p.x, heightOf(p) + course.POST_HEIGHT / 2, -p.s).setFriction(0)));
   }
   for (const b of course.blocks) {
     bouncy.push(world.createCollider(RAPIER.ColliderDesc.cuboid(b.hx, course.WALL_HEIGHT / 2, b.hs)
-      .setTranslation(b.x, height(b.x, b.s) + course.WALL_HEIGHT / 2, -b.s).setFriction(0)));
+      .setTranslation(b.x, heightOf(b) + course.WALL_HEIGHT / 2, -b.s).setFriction(0)));
   }
   for (const leg of course.legs) {
     for (const foot of leg.feet) {
@@ -68,7 +68,7 @@ Golf.createSim = function (RAPIER, course, tuning) {
   });
   const moverPlace = (m, time) => {
     const p = Golf.moverPose(m, time);
-    return [{ x: p.x, y: height(p.x, p.s) + course.MOVER_HEIGHT / 2, z: -p.s }, turn(p.yaw)];
+    return [{ x: p.x, y: heightOf(m, p.x, p.s) + course.MOVER_HEIGHT / 2, z: -p.s }, turn(p.yaw)];
   };
 
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true).setCanSleep(false));
@@ -92,25 +92,56 @@ Golf.createSim = function (RAPIER, course, tuning) {
     events: [],
   };
   let safe, slowTime = 0, movingTime = 0, jumpWanted = 0, jumpRest = 0;
-  let normal = { x: 0, y: 1, z: 0 };
+  let normal = { x: 0, y: 1, z: 0 }, floor = course.floors[0];
   let grind = null, railRest = 0, lastRide = { time: -9, balance: 0 };
 
   function layGround() {
-    const { x, y, z } = sim.position, s = -z, ground = height(x, s);
-    const d = Math.hypot(x - cup.x, s - cup.s), inside = course.inside(x, s);
-    const overCup = d < cup.radius || (y < cup.y + R / 2 && d < cup.radius + R);
+    const { x, y, z } = sim.position, s = -z, inside = course.floorAt(x, s, y);
+    floor = inside || floor;
+    const ground = floor.height(x, s), d = Math.hypot(x - cup.x, s - cup.s);
+    // A ball on a platform below the cup is not at the cup.
+    const overCup = (!course.layered || y > cup.y - cup.depth - R) && (d < cup.radius || (y < cup.y + R / 2 && d < cup.radius + R));
     const onTurf = !overCup && inside && y > ground - R / 3;
     cupCollider.setEnabled(overCup);
     turf.setEnabled(onTurf);
     // Let a high jump pass over a tall box where the wall you see is lower.
     const overWall = !inside || y - R / 3 > ground + course.WALL_HEIGHT;
-    slopedWalls.forEach((c) => c.setEnabled(!overWall));
+    for (const { e, collider } of slopedWalls) {
+      if (!course.layered) { collider.setEnabled(!overWall); continue; }
+      // With platforms over each other, a box counts only where you see the wall:
+      // not above it, and not below the underside of a ramp.
+      const wall = e.ground(Math.min(e.length, Math.max(0, (x - e.a[0]) * e.dir[0] + (s - e.a[1]) * e.dir[1])));
+      collider.setEnabled(y - R / 3 <= wall + course.WALL_HEIGHT && (!e.raised || y + R >= wall - course.SLAB));
+    }
     if (!onTurf) return false;
-    normal = course.normalAt(x, s);
+    normal = course.normalAt(x, s, floor.height);
     const length = Math.hypot(normal.z, normal.x, 1 + normal.y);
     turf.setTranslation({ x, y: ground, z });
     turf.setRotation({ x: normal.z / length, y: 0, z: -normal.x / length, w: (1 + normal.y) / length });
     return true;
+  }
+
+  // A raised platform stops a ball that jumps up, or rolls too far, underneath it.
+  function bumpHead(from, p, v) {
+    for (const f of course.floors) {
+      if (!f.raised || !f.inside(p.x, -p.z)) continue;
+      const roof = f.height(p.x, -p.z) - course.SLAB;
+      if (p.y + R <= roof || from.y + R > f.height(from.x, -from.z) - course.SLAB + 0.02) continue;
+      const below = course.floorAt(p.x, -p.z, p.y);
+      if (below && roof - below.height(p.x, -p.z) < 2 * R + 0.01) {
+        // No room left under a ramp: bounce back the way it came.
+        const n = course.normalAt(p.x, -p.z, f.height), flat = Math.hypot(n.x, n.z) || 1, into = (v.x * n.x + v.z * n.z) / flat;
+        const push = into > 0 ? (1 + tuning.wallBounce) * into / flat : 0;
+        v = { x: v.x - n.x * push, y: Math.min(0, v.y), z: v.z - n.z * push };
+        p = { ...from };
+      } else {
+        p = { x: p.x, y: roof - R, z: p.z };
+        v = { x: v.x, y: Math.min(v.y, -0.3 * Math.abs(v.y)), z: v.z };
+      }
+      body.setTranslation(p, true);
+      body.setLinvel(v, true);
+    }
+    return [p, v];
   }
 
   function place(p) {
@@ -132,8 +163,8 @@ Golf.createSim = function (RAPIER, course, tuning) {
   };
 
   // Put the ball at a plan position; the tests use this as well.
-  sim.placeAt = function (x, s) {
-    safe = { x, y: height(x, s) + R, z: -s };
+  sim.placeAt = function (x, s, y = course.floorAt(x, s, Infinity)?.height(x, s) ?? course.height(x, s)) {
+    safe = { x, y: y + R, z: -s };
     place(safe);
   };
 
@@ -151,7 +182,7 @@ Golf.createSim = function (RAPIER, course, tuning) {
     sim.strokes = 0;
     sim.events.length = 0;
     sim.setTime(0);
-    sim.placeAt(course.tee.x, course.tee.s);
+    sim.placeAt(course.tee.x, course.tee.s, course.tee.y);
   };
 
   // dirX/dirZ is a unit vector on the ground, power is 0..1.
@@ -303,7 +334,8 @@ Golf.createSim = function (RAPIER, course, tuning) {
     const before = body.linvel();
     const onTurf = layGround();
     world.step();
-    const p = body.translation(), v = body.linvel();
+    let p = body.translation(), v = body.linvel();
+    if (course.layered && sim.state !== 'sunk' && !cupCollider.isEnabled()) [p, v] = bumpHead(sim.position, p, v);
 
     if (sim.state === 'rest') {
       // Hold still unless a moving piece gave the ball a shove.
@@ -323,7 +355,7 @@ Golf.createSim = function (RAPIER, course, tuning) {
     if (sim.state === 'sunk') return;
 
     const s = -p.z;
-    const gap = (p.y - height(p.x, s)) * normal.y - R;
+    const gap = (p.y - floor.height(p.x, s)) * normal.y - R;
     const grounded = sim.grounded = onTurf && gap < 0.02;
     let speed = Math.hypot(v.x, v.y, v.z);
     if (grounded) {
@@ -341,7 +373,7 @@ Golf.createSim = function (RAPIER, course, tuning) {
       }, true);
     }
 
-    if (p.y < cup.y - R && Math.hypot(p.x - cup.x, s - cup.s) < cup.radius) {
+    if (p.y < cup.y - R && p.y > cup.y - 1 && cupCollider.isEnabled() && Math.hypot(p.x - cup.x, s - cup.s) < cup.radius) {
       sim.state = 'sunk';
       body.setLinearDamping(4);
       sim.events.push({ type: 'sunk' });
