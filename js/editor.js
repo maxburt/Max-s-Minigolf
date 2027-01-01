@@ -788,8 +788,9 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
         update();
       };
       return show('Edge', make('label', { className: 'check' }, box, 'Wall here'),
-        ...(open ? [] : [typed('Height', 5, round2(now), (v) => setTall(a, i, v), 0.1, 0.05), row(button('Same height all around', everyWall, 'quiet'))]),
+        ...(open ? [] : [typed('Wall height', 5, round2(now), (v) => setTall(a, i, v), 0.1, 0.05), row(button('Same height all around', everyWall, 'quiet'))]),
         note(joined ? 'Two platforms meet here. Without a wall, the ball rolls across.' : 'Without a wall, the ball can fall off here.'),
+        row(button(L.isBridge(level.areas[a]) ? 'Select the bridge' : 'Raise or ramp the platform', () => select({ kind: 'area', a, i: undefined }))),
         row(button('Add a corner', () => { addCorner(a, i); update(); }), ...(joined ? [] : [button('Extend from here', () => { extend(a, i); update(); }),
           button('Connect to a wall', () => { linking = { a, i }; refresh(); })])),
         ...(joined ? [] : [note('Connect makes a bridge to a wall of another platform. It becomes a ramp if their heights differ.')]));
