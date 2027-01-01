@@ -71,7 +71,7 @@ Golf.runChecks = async function (THREE, RAPIER) {
   const BEND = {
     par: 3, tee: [0, 0], cup: [10.5, 11.5], height: (x, s) => s <= 3 || s >= 7 ? 0 : 0.225 * (1 - Math.cos(Math.PI * (s - 3) / 2)),
     areas: [{ outline: [[-1.5, -1.5], [1.5, -1.5], [1.5, 10], [7, 10], [7, 8.5], [13, 8.5], [13, 14.5], [7, 14.5], [7, 13], [1.5, 13], [-1.5, 10]] }],
-    posts: [{ x: 4.6, s: 11.4, radius: 0.35 }],
+    objects: [{ kind: 'post', x: 4.6, s: 11.4, radius: 0.35 }],
   };
   const GAP = {
     par: 3, tee: [0, 0], cup: [0, 17], height: () => 0, rails: [[[0, 2.6, 0.32], [0, 13.6, 0.32]]],

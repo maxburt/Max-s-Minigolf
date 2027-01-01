@@ -110,7 +110,7 @@ Golf.createView = function (THREE, canvas) {
       island.position.set(midX + Math.cos(angle) * away, 0, midZ - Math.sin(angle) * away);
     });
 
-    const wood = mat(course.colors.wood), cap = mat(0xffe2c4), dark = mat(0x3b3350), stone = mat(0x54426a);
+    const wood = mat(course.colors.wood), cap = mat(0xffe2c4), stone = mat(0x54426a);
     const map = stripes(course.colors.turf), ground = { turf: mat(0xffffff, { map }), wood, cap, stone };
     // A raised platform has its own materials, so it can fade when it hides the ball.
     const looks = course.floors.map((f) => f.raised
@@ -163,16 +163,26 @@ Golf.createView = function (THREE, canvas) {
       rock.rotation.x = -Math.PI / 2;
     }
 
-    const navy = mat(0x38537a), pillar = (parent, radius, height) => {
-      add(new THREE.CylinderGeometry(radius, radius, height, 28), navy, 0, height / 2, 0, parent);
-      add(new THREE.CylinderGeometry(radius * 0.7, radius, 0.12, 28), cap, 0, height + 0.06, 0, parent);
+    // Objects from objects.js. Parts with the same colour share a material.
+    const paints = new Map();
+    const paint = (color, shines) => {
+      const key = `${color} ${shines}`;
+      if (!paints.has(key)) paints.set(key, shines ? new THREE.MeshBasicMaterial({ color }) : mat(color));
+      return paints.get(key);
     };
-    for (const p of course.posts) {
-      const group = new THREE.Group();
-      group.position.set(p.x, course.heightOf(p), -p.s);
+    for (const o of course.objects) {
+      const group = new THREE.Group(), y = course.heightOf(o);
+      group.position.set(o.x, y, -o.s);
       level.add(group);
-      pillar(group, p.radius, course.POST_HEIGHT);
+      const part = (shape, color, y = 0, x = 0, z = 0) => add(shape, paint(color, false), x, y, z, group);
+      const glow = (shape, color, y = 0, x = 0, z = 0) => {
+        const mesh = add(shape, paint(color, true), x, y, z, group);
+        mesh.castShadow = false;
+        return mesh;
+      };
+      Golf.OBJECTS[o.kind].look({ THREE, part, glow, ...o.solid, below: course.floors[o.on ?? 0].inside(o.x, o.s) ? 0 : y + 0.7 });
     }
+    const navy = mat(0x38537a);
     for (const b of course.blocks) {
       const h = course.WALL_HEIGHT, y = course.heightOf(b);
       add(new THREE.BoxGeometry(b.hx * 2, h - 0.06, b.hs * 2), wood, b.x, y + (h - 0.06) / 2, -b.s);
@@ -219,14 +229,6 @@ Golf.createView = function (THREE, canvas) {
       add(new THREE.BoxGeometry(0.68, 0.035, 0.05), leg, x, top - 0.045, -s).rotation.y = yaw;
     }
 
-    // Lanterns around the edge.
-    const glow = new THREE.MeshBasicMaterial({ color: 0xffd27a });
-    for (const [x, s, on] of course.lanterns) {
-      const y = course.heightOf({ on }, x, s);
-      add(new THREE.CylinderGeometry(0.04, 0.06, 2.4 + y, 8), dark, x, 0.5 + y / 2, -s);
-      add(new THREE.OctahedronGeometry(0.2), glow, x, 1.85 + y, -s).castShadow = false;
-      add(new THREE.ConeGeometry(0.26, 0.18, 4), dark, x, 2.12 + y, -s);
-    }
 
     flag = new THREE.Group();
     flag.position.set(cup.x, cup.y, -cup.s);

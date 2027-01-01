@@ -29,7 +29,7 @@ Browsers connect to each other directly, introduced by the free public PeerJS se
 Press **E** or choose **Level editor**. The plan is on the left and a live 3D preview is on the right.
 
 - It opens on a copy of the hole you were playing. The menu at the top left starts an empty level, copies another hole, or opens a saved level. The nine holes themselves never change.
-- Drag the tee (T), the cup (C), corners, walls, posts, blocks, gates, spinners, moons and rail points. Arrow keys nudge what is selected, and Delete removes it.
+- Drag the tee (T), the cup (C), corners, walls, posts and other objects, blocks, gates, spinners, moons and rail points. Arrow keys nudge what is selected, and Delete removes it.
 - **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y) go back and forth through every change since you opened the level. Reloading the page or opening another level clears the list.
 - Click a wall to take it away, add a corner, or extend the course from there. Double-clicking a wall adds a corner too. Click a piece to change its size or speed.
 - To join two platforms, click a wall of one, choose **Connect to a platform**, and click a wall of the other. That makes a bridge, which becomes a ramp if they are at different heights.
@@ -54,6 +54,7 @@ Everything saved becomes public when it is published.
 | File | What it does |
 | --- | --- |
 | `js/holes.js` | The holes, as data. Add a new one here |
+| `js/objects.js` | Objects that stand on a course: how each one looks, and whether it is solid. Add a new one here |
 | `js/course.js` | Turns a hole into shapes, with one floor or several |
 | `js/physics.js` | Ball physics, jumping and default tuning |
 | `js/view.js` | Graphics and camera |

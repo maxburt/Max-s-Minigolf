@@ -1,7 +1,7 @@
 // Levels from the level editor, as plain data that can be saved to a file.
 // A level is a finished hole from holes.js, without the parts that can be worked out:
-// its height formula (kept as the road in "ground"), its lanterns, and the post in the
-// middle of every spinner. Corners run counter-clockwise, seen from above.
+// its height formula (kept as the road in "ground"), the lanterns along its walls, and the
+// post in the middle of every spinner. Corners run counter-clockwise, seen from above.
 //
 // Platforms (areas) can be at different heights:
 // id:   a number that things use to say which platform they are on. Theirs is called on,
@@ -23,7 +23,7 @@ Golf.levels = (() => {
       format: 1, name: 'My level', par: 3, hint: '', colors: { turf: ['#3d9a80', '#46a58a'], wood: 0xd96f57 },
       tee: [0, 0], cup: [0, 10.5], ground: { path: [[0, -1.5], [0, 12]], base: 0, slopes: [], humps: [], bowl: null },
       areas: [{ id: 1, outline: [[-1.5, -1.5], [1.5, -1.5], [1.5, 12], [-1.5, 12]], open: [], lift: 0, flat: true, ramp: null }],
-      posts: [], blocks: [], movers: [], rails: [],
+      objects: [], blocks: [], movers: [], rails: [],
     };
   }
 
@@ -48,11 +48,10 @@ Golf.levels = (() => {
 
   function fromHole(hole) {
     const { path, base, slopes, humps, bowl } = hole;
-    const spins = hole.movers.filter((m) => m.kind === 'spin');
     return clean({
       ...blank(), ...copy({ par: hole.par, colors: hole.colors, tee: hole.tee, cup: hole.cup, areas: hole.areas.map(untangle), blocks: hole.blocks, movers: hole.movers, rails: hole.rails }),
       name: `My ${hole.name}`, ground: copy({ path, base, slopes, humps, bowl: bowl || null }),
-      posts: copy(hole.posts.filter((p) => !spins.some((m) => m.x === p.x && m.s === p.s))),
+      objects: copy(hole.objects.filter((o) => !o.auto)),
     });
   }
 
@@ -129,7 +128,7 @@ Golf.levels = (() => {
       return best ?? (now >= 0 ? on : level.areas[0]?.id ?? 1);
     };
     for (const k of ['tee', 'cup']) level[k] = [level[k][0], level[k][1], seat(level[k][2], level[k][0], level[k][1])];
-    for (const o of [...level.posts, ...level.blocks, ...level.movers]) o.on = seat(o.on, o.x, o.s);
+    for (const o of [...level.objects, ...level.blocks, ...level.movers]) o.on = seat(o.on, o.x, o.s);
     return level;
   }
   // Something worth knowing that doesn't stop the level from working, or null.
@@ -155,7 +154,7 @@ Golf.levels = (() => {
   // The level in the shape that course.js takes.
   function toHole(level) {
     const hole = copy(level);
-    for (const m of hole.movers) if (m.kind === 'spin') hole.posts.push({ x: m.x, s: m.s, radius: 0.26, on: m.on });
+    for (const m of hole.movers) if (m.kind === 'spin') hole.objects.push({ kind: 'post', x: m.x, s: m.s, radius: 0.26, on: m.on });
     hole.height = heightOf(level);
     // A level that is all on its own ground needs only one floor, like the original holes.
     const { slopes, humps, bowl, base } = level.ground, plain = !slopes.length && !humps.length && !bowl && !base;
@@ -164,8 +163,7 @@ Golf.levels = (() => {
     }
     const on = (v) => hole.floors ? indexOn(level, v) : undefined;
     for (const k of ['tee', 'cup']) hole[k][2] = on(hole[k][2]);
-    for (const o of [...hole.posts, ...hole.blocks, ...hole.movers]) o.on = on(o.on);
-    hole.lanterns = [];
+    for (const o of [...hole.objects, ...hole.blocks, ...hole.movers]) o.on = on(o.on);
     for (const [index, area] of hole.areas.entries()) area.outline.forEach((a, i) => {
       const b = area.outline[(i + 1) % area.outline.length], size = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (area.open.includes(i) || size < 3) return;
@@ -173,7 +171,7 @@ Golf.levels = (() => {
         const dx = (b[0] - a[0]) / size, ds = (b[1] - a[1]) / size;
         const x = a[0] + dx * d + ds * 0.65, s = a[1] + ds * d - dx * 0.65;
         // Not by the tee, where it would stand between the camera and the ball.
-        if (Math.hypot(x - hole.tee[0], s - hole.tee[1]) > 4 && ![-0.35, 0, 0.35].some((p) => [-0.35, 0, 0.35].some((q) => inside(level, x + p, s + q)))) hole.lanterns.push([x, s, hole.floors ? index : undefined]);
+        if (Math.hypot(x - hole.tee[0], s - hole.tee[1]) > 4 && ![-0.35, 0, 0.35].some((p) => [-0.35, 0, 0.35].some((q) => inside(level, x + p, s + q)))) hole.objects.push({ kind: 'lantern', x, s, on: hole.floors ? index : undefined });
       }
     });
     return hole;
@@ -262,7 +260,7 @@ Golf.levels = (() => {
     for (const rail of level.rails) {
       if (rail.some((p, i) => i && Math.hypot(p[0] - rail[i - 1][0], p[1] - rail[i - 1][1]) < 0.1)) return 'Two points of a rail are on the same spot. Move them apart.';
     }
-    const covers = (p, reach) => level.posts.some((q) => q.on === p[2] && Math.hypot(q.x - p[0], q.s - p[1]) < q.radius + reach)
+    const covers = (p, reach) => level.objects.some((o) => o.on === p[2] && Golf.solidOf(o) && Math.hypot(o.x - p[0], o.s - p[1]) < Golf.solidOf(o).radius + reach)
       || level.movers.some((m) => m.on === p[2] && m.kind === 'spin' && Math.hypot(m.x - p[0], m.s - p[1]) < 0.26 + reach)
       || level.blocks.some((q) => q.on === p[2] && Math.abs(q.x - p[0]) < q.hx + reach && Math.abs(q.s - p[1]) < q.hs + reach);
     if (covers(level.tee, 0.13)) return 'Something is standing on the tee. Move it away.';
@@ -301,7 +299,11 @@ Golf.levels = (() => {
           lift: num(lift ?? 0, 0, 30), flat: flat === true,
           ramp: ramp ? { from: wall(ramp.from, outline), to: ramp.to === null ? null : wall(ramp.to, outline), rise: num(ramp.rise, -30, 30) } : null,
         })),
-        posts: list(raw.posts, 200, (p) => ({ x: num(p.x), s: num(p.s), radius: num(p.radius, 0.05, 3), on: label(p.on) })),
+        // Levels made before objects.js have a list of posts instead. Objects that are no
+        // longer in the game are left out.
+        objects: list(raw.objects ?? list(raw.posts, 200, (p) => ({ ...p, kind: 'post' })), 400, (o) => ({
+          kind: o.kind, x: num(o.x), s: num(o.s), radius: Number.isFinite(o.radius) ? num(o.radius, 0.05, 3) : undefined, on: label(o.on),
+        })).filter((o) => Object.hasOwn(Golf.OBJECTS, o.kind)),
         blocks: list(raw.blocks, 200, (b) => ({ x: num(b.x), s: num(b.s), hx: num(b.hx, 0.05, 10), hs: num(b.hs, 0.05, 10), on: label(b.on) })),
         movers: list(raw.movers, 100, (m) => {
           const at = { kind: m.kind, x: num(m.x), s: num(m.s), on: label(m.on), speed: num(m.speed, -6, 6) };

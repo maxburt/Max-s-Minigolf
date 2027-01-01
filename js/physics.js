@@ -44,9 +44,11 @@ Golf.createSim = function (RAPIER, course, tuning) {
     // A wall beside a slope is one tall box, so it has no joints to catch on.
     if (e.sloped && !(course.layered && e.open)) slopedWalls.push({ e, collider });
   }
-  for (const p of course.posts) {
-    bouncy.push(world.createCollider(RAPIER.ColliderDesc.cylinder(course.POST_HEIGHT / 2, p.radius)
-      .setTranslation(p.x, heightOf(p) + course.POST_HEIGHT / 2, -p.s).setFriction(0)));
+  for (const o of course.objects) {
+    if (!o.solid) continue;
+    const { radius, height } = o.solid;
+    bouncy.push(world.createCollider(RAPIER.ColliderDesc.cylinder(height / 2, radius)
+      .setTranslation(o.x, heightOf(o) + height / 2, -o.s).setFriction(0)));
   }
   for (const b of course.blocks) {
     bouncy.push(world.createCollider(RAPIER.ColliderDesc.cuboid(b.hx, course.WALL_HEIGHT / 2, b.hs)

@@ -21,7 +21,8 @@ Golf.createOnline = function (on) {
     // Browsers disagree on the last digits of sines and cosines, so round them off.
     const holes = JSON.stringify(Golf.HOLES, (key, v) => typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v);
     const heights = Golf.HOLES.map((h) => String(h.height)).join();
-    const text = ('4' + holes + heights + Golf.buildCourse + Golf.createSim).replace(/\s+/g, '');
+    const solids = JSON.stringify(Object.entries(Golf.OBJECTS).map(([kind, o]) => [kind, o.solid]));
+    const text = ('4' + holes + heights + solids + Golf.buildCourse + Golf.createSim).replace(/\s+/g, '');
     let hash = 5381;
     for (let i = 0; i < text.length; i++) hash = (hash * 33 ^ text.charCodeAt(i)) >>> 0;
     return hash.toString(36);

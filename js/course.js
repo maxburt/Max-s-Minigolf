@@ -189,8 +189,8 @@ Golf.buildCourse = function (THREE, hole) {
   }
 
   return {
-    ...hole, tee, cup, posts: hole.posts || [], blocks: hole.blocks || [], movers: hole.movers || [],
+    ...hole, tee, cup, objects: (hole.objects || []).map((o) => ({ ...o, solid: Golf.solidOf(o) })), blocks: hole.blocks || [], movers: hole.movers || [],
     layered: !!hole.floors, floors, floorAt, heightOf, SLAB,
-    rails, legs, RAIL_RADIUS, LEG_RADIUS: 0.035, edges, turfs, cupMesh, bounds, inside, normalAt, WALL_THICKNESS, WALL_HEIGHT, POST_HEIGHT: 0.6, MOVER_HEIGHT: 0.4,
+    rails, legs, RAIL_RADIUS, LEG_RADIUS: 0.035, edges, turfs, cupMesh, bounds, inside, normalAt, WALL_THICKNESS, WALL_HEIGHT, MOVER_HEIGHT: 0.4,
   };
 };

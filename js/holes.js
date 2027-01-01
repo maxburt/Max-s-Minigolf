@@ -8,7 +8,9 @@
 // wide:   [leg, from, to, half]
 // nook:   [leg, from, to, side, depth], a side pocket that hides the start of a rail
 // gates:  [leg, at, speed]   spins: [leg, at, half length, speed]
-// posts:  [leg, at, side offset, radius]   blocks: [leg, at, side offset, half width]
+// objects: [name, leg, at, side offset, radius], anything from objects.js, such as
+//          ['post', 1, 9, 0.5, 0.35]. Leave out the radius for the normal size
+// blocks: [leg, at, side offset, half width]
 // rails:  hidden shortcuts, as points [x, s, height] the rail's top passes through. A jump
 //         reaches about 0.45 above the ground, and the ball fits under a rail 0.32
 //         above it. Keep a rail 0.45 above the ground where it crosses a wall.
@@ -119,9 +121,10 @@ window.Golf = window.Golf || {};
       ...(spec.spins || []).map(([leg, d, size, speed]) => ({ kind: 'spin', ...place(leg, d), hx: size, hs: 0.1, speed })),
       ...(spec.moons || []).map(([orbit, phase, speed]) => ({ kind: 'orbit', x: bowl.x, s: bowl.s, orbit, radius: 0.24, phase, speed })),
     ];
-    const posts = [
-      ...(spec.spins || []).map(([leg, d]) => ({ ...place(leg, d), radius: 0.26 })),
-      ...(spec.posts || []).map(([leg, d, side, radius]) => ({ ...place(leg, d, side), radius })),
+    // The ones marked auto are added by themselves: a post in every spinner, and the lanterns.
+    const objects = [
+      ...(spec.spins || []).map(([leg, d]) => ({ kind: 'post', ...place(leg, d), radius: 0.26, auto: true })),
+      ...(spec.objects || []).map(([kind, leg, d, side, radius]) => ({ kind, ...place(leg, d, side), radius })),
     ];
     const blocks = (spec.blocks || []).map(([leg, d, side, size]) => ({ ...place(leg, d, side), ...box(leg, size, 0.15) }));
 
@@ -134,11 +137,10 @@ window.Golf = window.Golf || {};
       });
       return hit;
     });
-    const lanterns = [];
     legs.forEach((l, i) => {
       for (let d = 1, side = 1; d < l.size; d += 5, side = -side) {
         const [x, s] = at(i, d, side * (half + 0.65));
-        if (![-0.35, 0, 0.35].some((a) => [-0.35, 0, 0.35].some((b) => inside(x + a, s + b)))) lanterns.push([x, s]);
+        if (![-0.35, 0, 0.35].some((a) => [-0.35, 0, 0.35].some((b) => inside(x + a, s + b)))) objects.push({ kind: 'lantern', x, s, auto: true });
       }
     });
 
@@ -147,7 +149,7 @@ window.Golf = window.Golf || {};
       name: spec.name, par: spec.par, hint: spec.hint, colors: spec.colors, rails: spec.rails,
       tee: at(0, 1.5), cup: bowl ? [bowl.x, bowl.s] : tenth(at(last, legs[last].size - 1.5)),
       length: Math.round(length), drops: gaps.length + cliffs.length > 0,
-      path, base, slopes, humps, bowl, areas, height, along, movers, posts, blocks, lanterns,
+      path, base, slopes, humps, bowl, areas, height, along, movers, objects, blocks,
     };
   }
 
@@ -166,7 +168,7 @@ window.Golf = window.Golf || {};
       path: [[0, -1.5], [0, 14], [12, 14], [12, 2], [22, 2], [22, 24], [10, 24]],
       humps: [[0, 5, 9, 0.45], [4, 14.5, 18, 0.4]],
       wide: [[4, 5, 13, 2.6]],
-      posts: [[1, 9, 0.5, 0.35], [4, 7.5, 1, 0.35], [4, 9, -1, 0.35], [4, 10.5, 1, 0.35]],
+      objects: [['post', 1, 9, 0.5, 0.35], ['post', 4, 7.5, 1, 0.35], ['post', 4, 9, -1, 0.35], ['post', 4, 10.5, 1, 0.35]],
       blocks: [[2, 6, 0.8, 0.7], [5, 5, -0.8, 0.7]],
       gates: [[3, 5, 1.3]],
       nooks: [[1, 2.4, 7.4, -1, 2]],
@@ -178,7 +180,7 @@ window.Golf = window.Golf || {};
       hint: 'Press Space while the ball rolls to jump the gaps. There are seven of them.',
       path: [[0, -1.5], [0, 18], [-12, 18], [-12, 34], [6, 34], [6, 24], [16, 24]],
       gaps: [[0, 7.5, 8.9], [0, 11.5, 12.9], [1, 7.4, 8.8], [2, 5, 6.4], [2, 9, 10.4], [3, 7, 8.4], [5, 3.5, 4.9]],
-      posts: [[1, 6.6, 0.9, 0.3], [3, 12, 0, 0.3]],
+      objects: [['post', 1, 6.6, 0.9, 0.3], ['post', 3, 12, 0, 0.3]],
       gates: [[3, 4.5, 1.5], [4, 5, 1.7]],
       nooks: [[1, 2.2, 6.6, 1, 2.2]],
       rails: [[[-3.9, 20.2, 0.32], [-5.1, 21.5, 0.5], [-5.2, 23.6, 0.7], [-2.6, 26.4, 0.85], [1.6, 28.6, 0.9], [6, 29, 0.9], [9.6, 28, 0.8], [11.8, 26, 0.6], [13, 24.2, 0.35]]],
@@ -200,7 +202,7 @@ window.Golf = window.Golf || {};
       hint: 'Three ramps climb to the cup. Hit them hard, or you roll back down.',
       path: [[0, -1.5], [0, 12], [10, 12], [10, -2], [20, -2], [20, 18], [6, 18]],
       slopes: [[0, 2.8, 6.8, 0.7], [2, 4, 9, 0.7], [4, 4, 9, 0.4]],
-      posts: [[1, 5, 0, 0.35], [3, 5, 0.6, 0.35], [5, 7, -0.5, 0.35]],
+      objects: [['post', 1, 5, 0, 0.35], ['post', 3, 5, 0.6, 0.35], ['post', 5, 7, -0.5, 0.35]],
       gates: [[2, 10.6, 1.3], [4, 13, 1.5]],
       nooks: [[0, 7, 11, -1, 2]],
       rails: [[[-2.6, 7.4, 1.02], [-2.7, 9.4, 1.1], [-2.6, 11.8, 1.25], [-1, 15.2, 1.7], [2.4, 17.6, 2.15], [6, 18, 2.3], [8.4, 18, 2.14]]],
@@ -213,7 +215,7 @@ window.Golf = window.Golf || {};
       base: 0.6, bowl: { x: 0, s: 40, r: 4, depth: 0.6 },
       humps: [[1, 5, 9, 0.4]],
       moons: [[1.35, 0, 0.8], [1.35, 2.094, 0.8], [1.35, 4.189, 0.8], [2.6, 0, -0.6], [2.6, 3.142, -0.6]],
-      posts: [[0, 7, 0, 0.3], [2, 11, 0, 0.3], [3, 11, 0.6, 0.3], [3, 11, -0.6, 0.3]],
+      objects: [['post', 0, 7, 0, 0.3], ['post', 2, 11, 0, 0.3], ['post', 3, 11, 0.6, 0.3], ['post', 3, 11, -0.6, 0.3]],
       spins: [[3, 6, 1.1, 1.2]],
       gates: [[1, 12, 1.5], [4, 4, 1.6]],
       nooks: [[2, 4, 9, -1, 2]],
@@ -225,7 +227,7 @@ window.Golf = window.Golf || {};
       hint: 'The road goes right around the yard and ends in the middle. This yard hides two rails.',
       path: [[0, -1.5], [0, 10], [18, 10], [18, 28], [0, 28], [0, 19], [9, 19]],
       wide: [[3, 5, 12, 2.4]],
-      posts: [[0, 6, 0, 0.3], [3, 7, 0.9, 0.35], [3, 10, -0.9, 0.35]],
+      objects: [['post', 0, 6, 0, 0.3], ['post', 3, 7, 0.9, 0.35], ['post', 3, 10, -0.9, 0.35]],
       blocks: [[1, 10.5, -0.8, 0.7], [1, 12.5, 0.8, 0.7], [5, 3.6, 0.8, 0.7]],
       spins: [[2, 13, 1.1, 1.2], [3, 8.5, 1.1, -1.1]],
       gates: [[2, 3.4, 1.4], [4, 4.5, 1.5]],
@@ -252,7 +254,7 @@ window.Golf = window.Golf || {};
       path: [[0, -1.5], [0, 14], [16, 14], [16, 30], [30, 30], [30, 10], [20.5, 10]],
       slopes: [[0, 4, 9, 0.7], [2, 3, 8, 0.7]],
       cliffs: [[1, 9, 13, 1], [3, 4, 9, -1], [4, 9, 13, -1]],
-      posts: [[1, 11, 0, 0.3], [3, 6.5, 0, 0.3], [5, 4, 0.5, 0.3]],
+      objects: [['post', 1, 11, 0, 0.3], ['post', 3, 6.5, 0, 0.3], ['post', 5, 4, 0.5, 0.3]],
       gates: [[2, 11, 1.5], [4, 5, 1.6], [4, 15.5, 1.8]],
       nooks: [[1, 2.6, 7.8, -1, 2]],
       rails: [[[4.6, 16.5, 1.02], [6.8, 16.6, 1.12], [9.4, 17.2, 1.28], [14, 20.2, 1.75], [20, 21.4, 1.9], [26, 20.4, 1.93], [28.8, 18.2, 1.87], [29.9, 16.2, 1.73]]],
@@ -264,7 +266,7 @@ window.Golf = window.Golf || {};
       path: [[0, -1.5], [0, 8], [18, 8], [18, 30], [-14, 30], [-14, 12], [-6, 12]],
       base: 2.4, slopes: [[1, 10, 15, -0.8], [2, 5, 11, -0.8], [3, 10, 17, -0.8]],
       cliffs: [[3, 20, 25, 1]],
-      posts: [[0, 6, 0, 0.3], [2, 13, 0.5, 0.3], [3, 22.5, 0, 0.3], [4, 7, 0, 0.3]],
+      objects: [['post', 0, 6, 0, 0.3], ['post', 2, 13, 0.5, 0.3], ['post', 3, 22.5, 0, 0.3], ['post', 4, 7, 0, 0.3]],
       spins: [[2, 16.5, 1.1, 1.3]],
       gates: [[3, 7, 1.4], [3, 28, 1.6], [4, 11.5, 1.7]],
       nooks: [[1, 3.6, 9.2, -1, 2]],
