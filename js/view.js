@@ -53,6 +53,7 @@ Golf.createView = function (THREE, canvas) {
   // Small drifting islands in the distance. They stay put between holes.
   level = scene;
   const islands = [];
+  let midY = 0;
   for (const [angle, y, size] of [[0.4, -3, 2.2], [1.5, -5, 3], [2.6, -2, 1.8], [3.7, -4, 2.4], [4.7, 0, 1.6], [5.6, -4, 2.2]]) {
     const island = new THREE.Group();
 
@@ -98,10 +99,12 @@ Golf.createView = function (THREE, canvas) {
     scene.add(level);
     const { bounds, cup } = course;
     const midX = (bounds.minX + bounds.maxX) / 2, midZ = -(bounds.minS + bounds.maxS) / 2;
-    sun.target.position.set(midX, 0, midZ);
+    // A course that goes up or down has its middle higher or lower too.
+    midY = (course.low + course.high) / 2;
+    sun.target.position.set(midX, midY, midZ);
 
-    const reach = Math.hypot(bounds.maxX - bounds.minX, bounds.maxS - bounds.minS) / 2 + 2;
-    sun.position.set(midX - 9, 16, midZ + 13).sub(sun.target.position).multiplyScalar(reach / 14).add(sun.target.position);
+    const reach = Math.hypot(bounds.maxX - bounds.minX, bounds.maxS - bounds.minS, course.high - course.low) / 2 + 2;
+    sun.position.set(midX - 9, midY + 16, midZ + 13).sub(sun.target.position).multiplyScalar(reach / 14).add(sun.target.position);
     Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, far: reach * 4 });
     sun.shadow.camera.updateProjectionMatrix();
     // Islands ring the course, clear of it.
@@ -180,7 +183,7 @@ Golf.createView = function (THREE, canvas) {
         mesh.castShadow = false;
         return mesh;
       };
-      Golf.OBJECTS[o.kind].look({ THREE, part, glow, ...o.solid, below: course.floors[o.on ?? 0].inside(o.x, o.s) ? 0 : y + 0.7 });
+      Golf.OBJECTS[o.kind].look({ THREE, part, glow, ...o.solid, below: course.floors[o.on ?? 0].inside(o.x, o.s) ? 0 : Math.max(0, y) + 0.7 });
     }
     const navy = mat(0x38537a);
     for (const b of course.blocks) {
@@ -473,7 +476,7 @@ Golf.createView = function (THREE, canvas) {
     const near = Math.hypot(p.x - course.cup.x, -p.z - course.cup.s) < 1.3;
     flag.position.y += ((near ? 1.1 : 0) - flag.position.y) * (1 - Math.exp(-6 * dt));
     clock += dt;
-    islands.forEach(({ island, y }, i) => { island.position.y = y + Math.sin(clock * 0.4 + i * 1.7) * 0.25; });
+    islands.forEach(({ island, y }, i) => { island.position.y = midY + y + Math.sin(clock * 0.4 + i * 1.7) * 0.25; });
     for (const { m, mesh } of movers) {
       const q = Golf.moverPose(m, moverTime);
       mesh.position.set(q.x, course.heightOf(m, q.x, q.s), -q.s);

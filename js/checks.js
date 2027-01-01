@@ -140,6 +140,16 @@ Golf.runChecks = async function (THREE, RAPIER) {
   await check('Jumping over and over goes no further than rolling', ways.every(([rolled, ...jumped]) => jumped.every((d) => d < rolled * 1.05 + 0.2 && d > rolled * 0.7)),
     ways.map((w) => w.map(f).join('/')).join(' '));
 
+  // Rolling off a platform 20 up, on to one 20 below the ground.
+  load({
+    par: 3, tee: [0, 0, 0], cup: [8, 30, 1], height: () => 0,
+    areas: [{ outline: [[-1.5, -1.5], [1.5, -1.5], [1.5, 1.5], [-1.5, 1.5]], open: [2] }, { outline: [[-10, -3], [10, -3], [10, 37], [-10, 37]] }],
+    floors: [{ height: () => 20, raised: true }, { height: () => -20, raised: true }],
+  });
+  sim.putt(0, -1, 0.5);
+  for (let i = 0; i < 2400 && sim.state === 'moving'; i++) sim.step();
+  await check('A ball that falls 40 m lands on the platform below', Math.abs(sim.position.y + 20 - Golf.BALL_RADIUS) < 0.01, f(sim.position.y));
+
   // ---- Rails
   const hole = (name) => Golf.HOLES.find((h) => h.name === name);
   const kinds = () => sim.events.map((e) => e.type);

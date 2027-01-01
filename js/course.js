@@ -230,8 +230,16 @@ Golf.buildCourse = function (THREE, hole) {
     }
   }
 
+  // The lowest and highest points, and how far a ball can fall before it is off the course.
+  let low = 0, high = 0;
+  if (hole.floors) {
+    low = Infinity; high = -Infinity;
+    for (const { positions } of turfs) for (let i = 1; i < positions.length; i += 3) { low = Math.min(low, positions[i]); high = Math.max(high, positions[i]); }
+    for (const { line } of rails) for (const { y } of line) { low = Math.min(low, y); high = Math.max(high, y); }
+  }
+
   return {
-    ...hole, tee, cup, objects: (hole.objects || []).map((o) => ({ ...o, solid: Golf.solidOf(o) })), blocks: hole.blocks || [], movers: hole.movers || [],
+    ...hole, low, high, lost: low - 1.5, tee, cup, objects: (hole.objects || []).map((o) => ({ ...o, solid: Golf.solidOf(o) })), blocks: hole.blocks || [], movers: hole.movers || [],
     layered: !!hole.floors, floors, floorAt, heightOf, SLAB,
     rails, legs, RAIL_RADIUS, LEG_RADIUS: 0.035, edges, turfs, cupMesh, bounds, inside, normalAt, WALL_THICKNESS, WALL_HEIGHT, MOVER_HEIGHT: 0.4,
   };

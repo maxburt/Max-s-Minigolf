@@ -366,6 +366,19 @@ Golf.createSim = function (RAPIER, course, tuning) {
     let p = body.translation(), v = body.linvel();
     if (course.layered && sim.state !== 'sunk' && !cupCollider.isEnabled()) [p, v] = bumpHead(sim.position, p, v);
 
+    // After a long fall the ball moves further in one step than its own size, and
+    // can pass right through the turf. Put it back on top, with the usual bounce.
+    if (onTurf && sim.state !== 'sunk') {
+      const top = floor.height(p.x, -p.z);
+      if (p.y < top - R / 3 && floor.inside(p.x, -p.z)) {
+        const n = course.normalAt(p.x, -p.z, floor.height), into = Math.min(0, before.x * n.x + before.y * n.y + before.z * n.z) * (1 + FLOOR_BOUNCE);
+        p = { x: p.x, y: top + R, z: p.z };
+        v = { x: before.x - n.x * into, y: before.y - n.y * into, z: before.z - n.z * into };
+        body.setTranslation(p, true);
+        body.setLinvel(v, true);
+      }
+    }
+
     if (sim.state === 'rest') {
       // Hold still unless a moving piece gave the ball a shove.
       if (Math.hypot(v.x, v.z) < 0.05) {
@@ -416,7 +429,7 @@ Golf.createSim = function (RAPIER, course, tuning) {
       sim.events.push({ type: 'sunk' });
       return;
     }
-    if (p.y < -1.5) return outOfBounds();
+    if (p.y < course.lost) return outOfBounds();
     if (!grounded && railRest === 0) {
       tryCatch(p, v);
       if (grind) return;

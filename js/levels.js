@@ -6,7 +6,7 @@
 // Platforms (areas) can be at different heights:
 // id:   a number that things use to say which platform they are on. Theirs is called on,
 //       and for the tee and cup it comes third.
-// lift: how far it is raised. flat: it ignores the hills of the copied hole.
+// lift: how far it is raised, or lowered if it is below zero. flat: it ignores the hills of the copied hole.
 // ramp: { from, to, rise }, a slope that starts at wall from. With a to, it is a bridge: it
 //       ends at wall to, and its heights follow the platforms it joins there.
 window.Golf = window.Golf || {};
@@ -151,6 +151,29 @@ Golf.createLevels = function () {
     return null;
   }
 
+  // Whether a platform lies over, or right beside, one that is lower down. It can't
+  // stand on a thick rock then, because the rock would fill the space below.
+  function overAnother(level, all, a) {
+    const NEAR = 0.35, { outline } = level.areas[a], A = bounds({ areas: [level.areas[a]] });
+    const beside = (x, s) => outline.some((p, i) => {
+      const q = outline[(i + 1) % outline.length], dx = q[0] - p[0], ds = q[1] - p[1];
+      const k = Math.min(1, Math.max(0, ((x - p[0]) * dx + (s - p[1]) * ds) / (dx * dx + ds * ds || 1)));
+      return Math.hypot(x - p[0] - dx * k, s - p[1] - ds * k) < NEAR;
+    });
+    return level.areas.some((area, b) => {
+      if (b === a) return false;
+      const B = bounds({ areas: [area] });
+      const x0 = Math.max(A.minX - NEAR, B.minX), x1 = Math.min(A.maxX + NEAR, B.maxX), s0 = Math.max(A.minS - NEAR, B.minS), s1 = Math.min(A.maxS + NEAR, B.maxS);
+      if (x0 >= x1 || s0 >= s1) return false;
+      const wide = Math.min(40, Math.ceil((x1 - x0) / 0.15)), tall = Math.min(40, Math.ceil((s1 - s0) / 0.15));
+      for (let i = 0; i < wide; i++) for (let j = 0; j < tall; j++) {
+        const x = x0 + (i + 0.5) * (x1 - x0) / wide, s = s0 + (j + 0.5) * (s1 - s0) / tall;
+        if (all[b](x, s) < all[a](x, s) - 0.3 && within(area.outline, x, s) && (within(outline, x, s) || beside(x, s))) return true;
+      }
+      return false;
+    });
+  }
+
   // The level in the shape that course.js takes.
   function toHole(level) {
     const hole = copy(level);
@@ -159,7 +182,8 @@ Golf.createLevels = function () {
     // A level that is all on its own ground needs only one floor, like the original holes.
     const { slopes, humps, bowl, base } = level.ground, plain = !slopes.length && !humps.length && !bowl && !base;
     if (level.areas.some((a) => a.lift || a.ramp || (a.flat && !plain))) {
-      hole.floors = heights(level, hole.height).map((height, i) => ({ height, raised: !!(level.areas[i].lift || level.areas[i].ramp) }));
+      const all = heights(level, hole.height);
+      hole.floors = all.map((height, i) => ({ height, raised: !!(level.areas[i].lift || level.areas[i].ramp) || overAnother(level, all, i) }));
     }
     const on = (v) => hole.floors ? indexOn(level, v) : undefined;
     for (const k of ['tee', 'cup']) hole[k][2] = on(hole[k][2]);
@@ -376,8 +400,8 @@ Golf.createLevels = function () {
         areas: list(raw.areas, 60, ({ id, outline, open, lift, flat, ramp }) => ({
           id: label(id), outline: list(outline, 200, point),
           open: [...new Set(list(open || [], 200, (i) => Number.isInteger(i) && i >= 0 && i < outline.length ? i : fail()))],
-          lift: num(lift ?? 0, 0, 30), flat: flat === true,
-          ramp: ramp ? { from: wall(ramp.from, outline), to: ramp.to === null ? null : wall(ramp.to, outline), rise: num(ramp.rise, -30, 30) } : null,
+          lift: num(lift ?? 0, -100, 100), flat: flat === true,
+          ramp: ramp ? { from: wall(ramp.from, outline), to: ramp.to === null ? null : wall(ramp.to, outline), rise: num(ramp.rise, -200, 200) } : null,
         })),
         // Levels made before objects.js have a list of posts instead. Objects that are no
         // longer in the game are left out.
@@ -392,7 +416,7 @@ Golf.createLevels = function () {
           if (m.kind === 'spin') return { ...at, ...size };
           return m.kind === 'slide' ? { ...at, ...size, reach: num(m.reach ?? 0, 0, 20), reachS: num(m.reachS ?? 0, 0, 20) } : fail();
         }),
-        rails: list(raw.rails, 30, (rail) => list(rail, 100, (p) => [...point(p), num(p[2], -5, 40)])),
+        rails: list(raw.rails, 30, (rail) => list(rail, 100, (p) => [...point(p), num(p[2], -150, 150)])),
       };
       // Older levels have no numbers on their platforms.
       const used = new Set();

@@ -121,6 +121,8 @@ button:disabled { opacity: .55; cursor: default; }
 #editorPanel .row:empty { display: none; }
 #editorPanel .slide { display: grid; grid-template-columns: 56px 1fr 38px; gap: 8px; align-items: center; }
 #editorPanel .slide input { width: 100%; accent-color: #ffd27a; }
+#editorPanel .typed { grid-template-columns: 56px 1fr 68px; }
+#editorPanel .typed input[type=number] { padding: 4px 6px; margin: 0; min-width: 0; border: 0; border-radius: 6px; background: #fff6e6; color: #2a2444; font: inherit; }
 #editorPanel output { text-align: right; }
 #editorPanel .colour { display: flex; justify-content: space-between; align-items: center; }
 #editorPanel .check { display: flex; gap: 8px; align-items: center; }

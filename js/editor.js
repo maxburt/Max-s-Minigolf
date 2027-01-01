@@ -13,6 +13,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
   let height;               // its ground
   let selected = null;      // { kind, a, i }: what is selected, as indexes into the level
   let adding = null;        // the kind of piece the next click on the plan puts down
+  const HIGHEST = 20;       // how far platforms can go up, and down
   let linking = null;       // { a, i }: the wall to connect, while choosing the other one
   let drag = null, trouble = null, lastPress = null;
   const look = { x: 0, s: 0, scale: 0.05 };   // middle of the plan, and metres per pixel
@@ -163,7 +164,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
   function extend(a, i) {
     const { outline } = level.areas[a], p = outline[i], q = outline[(i + 1) % outline.length], size = Math.hypot(q[0] - p[0], q[1] - p[1]);
     const out = ([x, s]) => [snap(x + (q[1] - p[1]) / size * 3), snap(s - (q[0] - p[0]) / size * 3)];
-    const [x, s] = middle([p, q]), lift = Math.max(0, fine(heightsNow()[a](x, s)));
+    const [x, s] = middle([p, q]), lift = fine(heightsNow()[a](x, s));
     setWall(a, i, false);
     level.areas.push({ id: L.nextId(level), outline: [[...q], [...p], out(p), out(q)], open: [0], lift, flat: true, ramp: null });
     select({ kind: 'edge', a: level.areas.length - 1, i: 2 });
@@ -193,7 +194,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     const all = heightsNow(), low = fine(all[a](...from)), next = L.copy(level);
     next.areas.push({
       id: L.nextId(level), outline: [[...q], [...p], [...v], [...u]], open: [0, 2],
-      lift: Math.max(0, low), flat: true, ramp: { from: 0, to: 2, rise: fine(all[b](...to) - low) },
+      lift: low, flat: true, ramp: { from: 0, to: 2, rise: fine(all[b](...to) - low) },
     });
     next.areas[a].open.push(i);
     next.areas[b].open.push(j);
@@ -322,13 +323,13 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     reshape(() => {
       const area = level.areas[a];
       const joined = area.outline.findIndex((_, i) => L.partner(level, a, i));
-      if (area.flat) rise = Math.max(-area.lift, rise);
       area.ramp = rise ? { from: from ?? area.ramp?.from ?? Math.max(0, joined), to: null, rise } : null;
     });
   }
-  function addAbove(a) {
+  // A copy of a platform above it, or below it if up is negative.
+  function addOver(a, up) {
     const area = level.areas[a], [x, s] = middle(area.outline);
-    level.areas.push({ id: L.nextId(level), outline: L.copy(area.outline), open: [], lift: snap(Math.max(0, heightsNow()[a](x, s)) + 1.5), flat: true, ramp: null });
+    level.areas.push({ id: L.nextId(level), outline: L.copy(area.outline), open: [], lift: snap(Math.min(HIGHEST, Math.max(-HIGHEST, heightsNow()[a](x, s) + up))), flat: true, ramp: null });
     select({ kind: 'area', a: level.areas.length - 1 });
     update();
   }
@@ -356,7 +357,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     }
     if (kind === 'platform') {
       // On top of another platform, it goes above it.
-      const lift = top === null ? 0 : snap(Math.max(0, top) + 1.5);
+      const lift = top === null ? 0 : snap(Math.min(HIGHEST, top + 1.5));
       level.areas.push({ id: L.nextId(level), lift, flat: true, ramp: null, outline: [[-2, -2], [2, -2], [2, 2], [-2, 2]].map(([dx, ds]) => [snap(x + dx), snap(s + ds)]), open: [] });
       select({ kind: 'area', a: level.areas.length - 1 });
     }
@@ -677,6 +678,21 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
   const button = (label, action, className = '') => make('button', { type: 'button', textContent: label, className, onclick: action });
   const note = (text) => make('p', { textContent: text });
   const row = (...buttons) => make('div', { className: 'row' }, ...buttons);
+  // A slider with a box beside it, for a number that can also be typed.
+  function typed(label, limit, value, set) {
+    const input = make('input', { type: 'range', min: -limit, max: limit, step: 0.1 }), box = make('input', { type: 'number', min: -limit, max: limit, step: 0.1, value });
+    input.value = value;
+    box.setAttribute('aria-label', label);
+    input.oninput = () => { set(Number(input.value)); box.value = input.value; refresh(); };
+    box.oninput = () => {
+      if (!Number.isFinite(box.valueAsNumber)) return;
+      input.value = box.valueAsNumber; // keeps it within the limits
+      set(Number(input.value));
+      refresh();
+    };
+    input.onchange = box.onchange = () => finished();
+    return make('div', { className: 'slide typed' }, make('span', { textContent: label }), input, box);
+  }
   function slider(label, min, max, step, value, set) {
     const output = make('output', { textContent: value }), input = make('input', { type: 'range', min, max, step });
     input.value = value;
@@ -732,10 +748,10 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
       const area = level.areas[a];
       if (L.isBridge(area)) return show('Bridge', note('It joins two platforms, and its ends follow their heights. Change the height of either platform to make it steeper or flatter.'), gone('Delete bridge'));
       return show('Platform',
-        slider('Height', 0, 10, 0.1, round2(area.lift), (v) => reshape(() => { const own = level.areas[a]; own.lift = v; if (own.flat && own.ramp) own.ramp.rise = Math.max(-v, own.ramp.rise); })),
-        slider('Ramp', -4, 4, 0.1, round2(area.ramp?.rise ?? 0), (v) => setRise(a, v)),
-        note('Ramp is how much it climbs from one side to the other. The arrow on the plan points uphill.'),
-        row(button('Turn ramp', () => { setRise(a, area.ramp?.rise || 1, area.ramp ? (area.ramp.from + 1) % area.outline.length : undefined); update(); }), button('Add one above', () => addAbove(a))),
+        typed('Height', HIGHEST, round2(area.lift), (v) => reshape(() => { level.areas[a].lift = v; })),
+        typed('Ramp', HIGHEST, round2(area.ramp?.rise ?? 0), (v) => setRise(a, v)),
+        note('Height 0 is the starting level, and below zero is under it. Ramp is how much it climbs from one side to the other. The arrow on the plan points uphill.'),
+        row(button('Turn ramp', () => { setRise(a, area.ramp?.rise || 1, area.ramp ? (area.ramp.from + 1) % area.outline.length : undefined); update(); }), button('Add one above', () => addOver(a, 1.5)), button('Add one below', () => addOver(a, -1.5))),
         note('Drag the round handle to move it with everything on it. Click again to select a platform underneath.'), gone('Delete platform'));
     }
     if (kind === 'corner') return show('Corner', note('Drag it on the plan.'), gone('Remove corner'));
