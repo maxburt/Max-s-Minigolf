@@ -214,6 +214,86 @@ Golf.createLevels = function () {
     }));
     return least;
   }
+  // ---- Merging platforms
+  // How two platforms meet, seen from above: whether they overlap, how many metres of wall
+  // they share, and the outline around both. That is null if it would have a hole in it.
+  function meet(a, b, keep = () => false) {
+    const pool = [], close = 0.005;
+    const point = (p) => { let q = pool.find((o) => Math.hypot(o[0] - p[0], o[1] - p[1]) < close); if (!q) pool.push(q = [tidy(p[0]), tidy(p[1])]); return q; };
+    const walls = ({ outline, open }) => outline.map((p, i) => ({ p: point(p), q: point(outline[(i + 1) % outline.length]), open: open.includes(i) }));
+    const A = walls(a), B = walls(b);
+    // How far along a wall a point lies on it, from 0 to 1, or -1 if it isn't on it.
+    const along = ({ p, q }, r) => {
+      const dx = q[0] - p[0], ds = q[1] - p[1], size = Math.hypot(dx, ds);
+      if (Math.abs((r[0] - p[0]) * ds - (r[1] - p[1]) * dx) / size > close) return -1;
+      const t = ((r[0] - p[0]) * dx + (r[1] - p[1]) * ds) / size ** 2;
+      return t > -close / size && t < 1 + close / size ? Math.min(1, Math.max(0, t)) : -1;
+    };
+    // Cut the walls of one wherever the other crosses or touches them.
+    const pieces = (own, others) => own.flatMap((w) => {
+      const { p, q } = w, dx = q[0] - p[0], ds = q[1] - p[1], stops = [[0, p], [1, q]];
+      for (const o of others) {
+        const t = along(w, o.p), ox = o.q[0] - o.p[0], os = o.q[1] - o.p[1], turn = dx * os - ds * ox;
+        if (t > 0 && t < 1) stops.push([t, o.p]);
+        if (Math.abs(turn) < 1e-9) continue;
+        const k = ((o.p[0] - p[0]) * os - (o.p[1] - p[1]) * ox) / turn, m = ((o.p[0] - p[0]) * ds - (o.p[1] - p[1]) * dx) / turn;
+        if (k > 0 && k < 1 && m >= 0 && m <= 1) stops.push([k, point([p[0] + dx * k, p[1] + ds * k])]);
+      }
+      stops.sort((u, v) => u[0] - v[0]);
+      return stops.slice(1).flatMap(([, v], n) => v === stops[n][1] ? [] : [{ p: stops[n][1], q: v, open: w.open }]);
+    });
+    let overlap = false, shared = 0;
+    const around = (list, other, outline, first) => list.flatMap((w) => {
+      const mid = [(w.p[0] + w.q[0]) / 2, (w.p[1] + w.q[1]) / 2], size = Math.hypot(w.q[0] - w.p[0], w.q[1] - w.p[1]);
+      const on = other.find((o) => along(o, mid) >= 0 && along(o, w.p) >= 0 && along(o, w.q) >= 0);
+      if (!on) { const covered = within(outline, ...mid); overlap ||= covered; return covered ? [] : [w]; }
+      const facing = (on.q[0] - on.p[0]) * (w.q[0] - w.p[0]) + (on.q[1] - on.p[1]) * (w.q[1] - w.p[1]) < 0;
+      if (facing) { if (first) shared += size; return []; }
+      overlap = true;
+      return first ? [{ ...w, open: w.open && on.open }] : [];
+    });
+    const rest = [...around(pieces(A, B), B, b.outline, true), ...around(pieces(B, A), A, a.outline, false)];
+    // Walk around what is left. More than one loop means a hole, or a corner that only just touches.
+    const loop = [];
+    let w = rest[0];
+    while (w && loop.length <= rest.length) {
+      loop.push(w);
+      const next = rest.filter((o) => o.p === w.q);
+      if (next.length !== 1) break;
+      w = next[0];
+      if (w === rest[0]) break;
+    }
+    if (loop.length !== rest.length || w !== rest[0] || rest.length < 3) return { overlap, shared, shape: null };
+    // Leave out corners on a straight wall.
+    for (let i = 0; i < loop.length && loop.length > 3; i++) {
+      const u = loop[(i || loop.length) - 1], v = loop[i], ax = u.q[0] - u.p[0], as = u.q[1] - u.p[1], bx = v.q[0] - v.p[0], bs = v.q[1] - v.p[1];
+      if (u.open !== v.open || keep(v.p) || Math.abs(ax * bs - as * bx) > 0.002 * Math.hypot(ax, as) * Math.hypot(bx, bs) || ax * bx + as * bs < 0) continue;
+      u.q = v.q;
+      loop.splice(i, 1);
+      i = -1;
+    }
+    const shape = { outline: loop.map((o) => [...o.p]), open: loop.flatMap((o, i) => o.open ? [i] : []) };
+    return { overlap, shared, shape: badShape({ areas: [shape] }) ? null : shape };
+  }
+  // Whether two platforms are one flat surface, or the same hills, wherever they meet.
+  function sameSurface(level, a, b) {
+    const [A, B] = [level.areas[a], level.areas[b]], { slopes, humps, bowl, base } = level.ground;
+    if (A.ramp || B.ramp) return false;
+    if (!!A.flat === !!B.flat) return Math.abs(A.lift - B.lift) < 0.001;
+    return !slopes.length && !humps.length && !bowl && Math.abs(A.lift + (A.flat ? 0 : base) - B.lift - (B.flat ? 0 : base)) < 0.001;
+  }
+  // Makes one platform out of two, in place. Platform a goes into b. Says whether it worked.
+  function merge(level, a, b) {
+    const A = level.areas[a], B = level.areas[b], others = level.areas.filter((o) => o !== A && o !== B);
+    const { shape } = meet(A, B, (p) => others.some((o) => o.outline.some((q) => same(p, q))));
+    if (!shape) return false;
+    Object.assign(B, shape);
+    for (const o of [...level.objects, ...level.blocks, ...level.movers]) if (o.on === A.id) o.on = B.id;
+    for (const k of ['tee', 'cup']) if (level[k][2] === A.id) level[k][2] = B.id;
+    level.areas.splice(a, 1);
+    return true;
+  }
+
   function crosses(outline) {
     const n = outline.length, side = (p, q, r) => Math.sign(Math.round(((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])) * 1e6));
     const on = (p, q, r) => side(p, q, r) === 0 && Math.min(p[0], q[0]) <= r[0] && r[0] <= Math.max(p[0], q[0]) && Math.min(p[1], q[1]) <= r[1] && r[1] <= Math.max(p[1], q[1]);
@@ -327,6 +407,6 @@ Golf.createLevels = function () {
 
   const nextId = (level) => Math.max(0, ...level.areas.map((a) => a.id || 0)) + 1;
 
-  return { blank: () => settle(blank()), fromHole, toHole, heightOf, heights, below, settle, notice, isBridge, indexOn, nextId, within, partner, same, copy, bounds, badShape, problem, clean };
+  return { blank: () => settle(blank()), fromHole, toHole, heightOf, heights, below, settle, notice, isBridge, indexOn, nextId, within, partner, meet, sameSurface, merge, same, copy, bounds, badShape, problem, clean };
 };
 Golf.levels = Golf.createLevels();

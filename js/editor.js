@@ -191,6 +191,71 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     select({ kind: 'area', a: level.areas.length - 1 });
     update();
   }
+  // ---- Merging. Platforms at the same height become one when they are dragged together.
+  // A ramp can't be part of a flat platform, but it can lead onto it: where their walls touch
+  // at the same height, both get corners at the ends of the shared part, and it is opened.
+  function joinWalls(a, b) {
+    const all = heightsNow(), wall = (n, i) => { const { outline } = level.areas[n]; return [outline[i], outline[(i + 1) % outline.length]]; };
+    const on = ([p, q], r) => {
+      const dx = q[0] - p[0], ds = q[1] - p[1], size = Math.hypot(dx, ds), t = ((r[0] - p[0]) * dx + (r[1] - p[1]) * ds) / size;
+      return Math.abs((r[0] - p[0]) * ds - (r[1] - p[1]) * dx) / size < 0.005 && t > 0.01 && t < size - 0.01;
+    };
+    const split = (n, other) => {
+      const area = level.areas[n];
+      for (let i = 0; i < area.outline.length; i++) {
+        const extra = level.areas[other].outline.find((r) => on(wall(n, i), r) && Math.abs(all[a](...r) - all[b](...r)) < 0.05);
+        if (!extra) continue;
+        const flags = openings(area);
+        area.outline.splice(i + 1, 0, [...extra]);
+        flags.splice(i + 1, 0, flags[i]);
+        setOpenings(area, flags);
+        renumber(area, (k) => k > i ? k + 1 : k);
+        i--;
+      }
+    };
+    split(a, b);
+    split(b, a);
+    let joined = false;
+    level.areas[a].outline.forEach((_, i) => {
+      if (L.partner(level, a, i)?.[0] !== b) return;
+      const [p, q] = wall(a, i);
+      if (![p, q].every((r) => Math.abs(all[a](...r) - all[b](...r)) < 0.05)) return;
+      setWall(a, i, false);
+      joined = true;
+    });
+    return joined;
+  }
+  // After a drag: merge or join what was moved with what it now touches.
+  function mergeMoved(start) {
+    const moved = new Set(level.areas.filter((area, a) => JSON.stringify(area.outline) !== JSON.stringify(start.areas[a]?.outline)).map((area) => area.id));
+    const now = (id) => level.areas.findIndex((area) => area.id === id);
+    const before = (x, y) => { const [p, q] = [x, y].map((id) => start.areas.find((area) => area.id === id)); return p && q ? L.meet(p, q) : { shared: 0 }; };
+    let merged = false, hole = false, joined = false;
+    for (const id of moved) for (let again = true; again;) {
+      again = false;
+      for (const { id: other } of L.copy(level.areas)) {
+        const a = now(id), b = now(other);
+        if (a < 0 || a === b) continue;
+        const { overlap, shared } = L.meet(level.areas[a], level.areas[b]), touched = before(id, other).shared > 0.05;
+        if (L.sameSurface(level, a, b) && (overlap || (shared > 0.3 && !touched))) {
+          const wasSelected = [a, b].includes(selected?.a);
+          if (!L.merge(level, a, b)) { hole = true; continue; }
+          // What was moved goes on as the other platform.
+          const into = now(other);
+          level.areas[into].id = id;
+          for (const o of [...level.objects, ...level.blocks, ...level.movers]) if (o.on === other) o.on = id;
+          for (const k of ['tee', 'cup']) if (level[k][2] === other) level[k][2] = id;
+          selected = wasSelected ? { kind: 'area', a: into } : null;
+          merged = again = true;
+          break;
+        }
+        if (!overlap && shared > 0.3 && !touched && !L.isBridge(level.areas[a]) && !L.isBridge(level.areas[b]) && joinWalls(a, b)) joined = true;
+      }
+    }
+    if (merged) toast('Merged into one platform. To put one above another, give it a height first.');
+    else if (joined) toast('Joined the platforms');
+    else if (hole) toast('These can’t merge, because that would leave a hole in the middle.');
+  }
   function removeArea(a) {
     level.areas[a].outline.forEach((_, i) => { if (L.partner(level, a, i)) setWall(a, i, true); });
     level.areas.splice(a, 1);
@@ -290,6 +355,27 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     const floor = now[is](x, s);
     return [x, s, fine(was < 0 ? Math.max(y, floor + 0.1) : floor + y - old[was](p[0], p[1]))];
   }
+  // While dragging, corners line up with the corners of platforms close by at the same height.
+  // moving holds [platform, corner] for everything that moves along. Returns the new step.
+  function lineUp(start, a, moving, x, s) {
+    const NEAR = 0.25, all = heightsNow(start), own = new Set(moving.map(([b]) => b));
+    const mine = moving.filter(([b]) => b === a).map(([b, k]) => start.areas[b].outline[k]);
+    const box = L.bounds({ areas: [{ outline: start.areas[a].outline.map((p, k) => moving.some(([b, n]) => b === a && n === k) ? [p[0] + x, p[1] + s] : p) }] });
+    let pair = null, least = NEAR, across = null, up = null;
+    start.areas.forEach((area, b) => {
+      if (own.has(b)) return;
+      const o = L.bounds({ areas: [area] });
+      if (o.minX > box.maxX + 0.5 || o.maxX < box.minX - 0.5 || o.minS > box.maxS + 0.5 || o.maxS < box.minS - 0.5) return;
+      for (const p of mine) for (const q of area.outline) {
+        if (Math.abs(all[a](...p) - all[b](...q)) > 0.05) continue;
+        const dx = q[0] - p[0] - x, ds = q[1] - p[1] - s, away = Math.hypot(dx, ds);
+        if (away < least) { least = away; pair = [q[0] - p[0], q[1] - p[1]]; }
+        if (Math.abs(dx) < Math.abs(across?.[0] ?? NEAR)) across = [dx, q[0] - p[0]];
+        if (Math.abs(ds) < Math.abs(up?.[0] ?? NEAR)) up = [ds, q[1] - p[1]];
+      }
+    });
+    return pair ?? [across ? across[1] : x, up ? up[1] : s];
+  }
   const moveThing = (o, dx, ds) => Object.assign(o, { x: snap(o.x + dx), s: snap(o.s + ds) });
   function moved(start, what, dx, ds, at) {
     const next = L.copy(start), { kind, a, i } = what;
@@ -299,14 +385,18 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     if (kind === 'rail') next.rails[a][i] = moveRail(start, start, start.rails[a][i], dx, ds);
     if (kind === 'line') next.rails[a] = start.rails[a].map((p) => moveRail(start, start, p, dx, ds));
     if (kind === 'corner') {
-      const p = start.areas[a].outline[i], to = movePoint(p, dx, ds);
-      for (const [b, k] of joinedAt(start, a, p)) next.areas[b].outline[k] = [...to];
+      const p = start.areas[a].outline[i], linked = joinedAt(start, a, p);
+      let to = movePoint(p, dx, ds);
+      if (at) { const [x, s] = lineUp(start, a, linked, to[0] - p[0], to[1] - p[1]); to = [fine(p[0] + x), fine(p[1] + s)]; }
+      for (const [b, k] of linked) next.areas[b].outline[k] = [...to];
     }
     if (kind === 'edge' || kind === 'move') {
       // Whole steps, so the walls keep their shape.
-      const { outline } = start.areas[a], [x, s] = [snap(dx), snap(ds)];
+      const { outline } = start.areas[a];
       const corners = kind === 'move' ? outline : [outline[i], outline[(i + 1) % outline.length]];
-      for (const c of corners) for (const [b, k] of joinedAt(start, a, c)) {
+      const linked = corners.flatMap((c) => joinedAt(start, a, c));
+      const [x, s] = at ? lineUp(start, a, linked, snap(dx), snap(ds)) : [snap(dx), snap(ds)];
+      for (const [b, k] of linked) {
         const p = start.areas[b].outline[k];
         next.areas[b].outline[k] = [fine(p[0] + x), fine(p[1] + s)];
       }
@@ -516,14 +606,17 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
   });
   plan.addEventListener('pointerup', (e) => {
     if (!drag || drag.id !== e.pointerId) return;
-    const { pan, far, what, button, at } = drag;
+    const { pan, far, what, button, at, start } = drag;
     drag = null;
     if (pan && !far && button === 0) {
       // Clicking the same spot again selects the platform underneath.
       const stack = what ? levelsAt(at.x, at.s) : [], now = selected?.kind === 'area' ? stack.indexOf(selected.a) : -1;
       select(stack.length > 1 ? { kind: 'area', a: stack[(now + 1) % stack.length], i: undefined } : what);
     }
-    if (!pan && far) update();
+    if (!pan && far) {
+      if (['corner', 'edge', 'move'].includes(what.kind)) mergeMoved(start);
+      update();
+    }
   });
   plan.addEventListener('pointercancel', () => {
     if (drag && !drag.pan) level = drag.start;
@@ -665,7 +758,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
     trouble = L.problem(level);
     const doing = linking ? 'Click the wall to connect it to, on another platform. Esc cancels.' : adding ? 'Click on the plan to put it there. Esc cancels.' : null;
     const warning = trouble || doing || drag ? null : L.notice(level);
-    $('editorHelp').textContent = trouble ?? doing ?? warning ?? 'Drag things to move them. Drag the floor to look around, and scroll to zoom. Click a wall, corner or floor to change it. Double-click a wall to add a corner.';
+    $('editorHelp').textContent = trouble ?? doing ?? warning ?? 'Drag things to move them. Drag the floor to look around, and scroll to zoom. Drag platforms into each other to merge them. Click a wall, corner or floor to change it. Double-click a wall to add a corner.';
     $('editorHelp').classList.toggle('trouble', !!trouble);
     $('editorHelp').classList.toggle('warning', !!warning);
     $('testLevel').disabled = !!trouble;

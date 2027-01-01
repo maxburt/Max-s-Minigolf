@@ -76,6 +76,31 @@ Golf.buildCourse = function (THREE, hole) {
     };
   };
   const bounds = boundsOf(hole.areas);
+  // The grid squares that a line from a to b passes through.
+  function squaresAlong(a, b, each) {
+    const N = GRID * 0.001, [p, q] = a[0] <= b[0] ? [a, b] : [b, a], upright = q[0] - p[0] < 1e-9;
+    for (let i = Math.floor(p[0] / GRID); i <= q[0] / GRID; i++) {
+      const x0 = Math.max(p[0], i * GRID + N), x1 = Math.min(q[0], (i + 1) * GRID - N);
+      if (x0 > x1) continue;
+      const at = (x) => upright ? p[1] : p[1] + (q[1] - p[1]) * (x - p[0]) / (q[0] - p[0]);
+      const ends = upright ? [p[1], q[1]] : [at(x0), at(x1)], low = Math.min(...ends), high = Math.max(...ends);
+      for (let j = Math.floor(low / GRID); j <= high / GRID; j++) if (high > j * GRID + N && low < (j + 1) * GRID - N) each(i, j);
+    }
+  }
+  // The part of an outline within one grid square.
+  function cutToSquare(outline, i, j) {
+    let shape = outline;
+    for (const [axis, line, side] of [[0, i * GRID, 1], [0, (i + 1) * GRID, -1], [1, j * GRID, 1], [1, (j + 1) * GRID, -1]]) {
+      const from = shape, room = (p) => (p[axis] - line) * side;
+      shape = [];
+      from.forEach((p, n) => {
+        const q = from[(n + 1) % from.length], a = room(p), b = room(q);
+        if (a >= 0) shape.push(p);
+        if (a * b < 0) shape.push([p[0] + (q[0] - p[0]) * a / (a - b), p[1] + (q[1] - p[1]) * a / (a - b)]);
+      });
+    }
+    return shape.filter((p, n) => { const q = shape[(n + 1) % shape.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-6; });
+  }
   const turfs = floors.map((f) => {
     const { height, inside } = f, bounds = boundsOf(f.areas);
     const floor = { positions: [], normals: [], indices: [], raised: f.raised };
@@ -95,10 +120,35 @@ Golf.buildCourse = function (THREE, hole) {
     const hasCup = f === floorOf(cup), atCup = hasCup || Math.abs(height(cup.x, cup.s) - cup.y) < 0.3;
     const cupI = Math.round(cup.x / GRID), cupJ = Math.round(cup.s / GRID), HALF = 5;
     const nudge = GRID * 0.1;
+    // Flat pieces between any points, as [x, s], with an optional round hole.
+    const addShape = (outer, holes = []) => {
+      const toV2 = (p) => new THREE.Vector2(p[0], p[1]), points = [outer, ...holes].flat(), base = floor.positions.length / 3;
+      points.forEach(([x, s]) => vertex(x, s));
+      for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(outer.map(toV2), holes.map((h) => h.map(toV2)))) {
+        const [A, B, C] = [points[a], points[b], points[c]];
+        const ccw = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]) > 0;
+        floor.indices.push(base + a, base + (ccw ? b : c), base + (ccw ? c : b));
+      }
+    };
+    // No wall hides the turf's edge where a side is open, so it is cut exactly there.
+    const onEdge = new Set();
+    for (const { outline, open = [] } of f.areas) {
+      for (const n of open) squaresAlong(outline[n], outline[(n + 1) % outline.length], (i, j) => onEdge.add(i + ',' + j));
+    }
+    // Where another platform carries on at the same height, there is no edge to see.
+    const goesOn = (x, s) => inside(x, s) || floors.some((o) => o !== f && o.inside(x, s) && Math.abs(o.height(x, s) - height(x, s)) < 0.05);
     for (let i = Math.floor(bounds.minX / GRID) - 1; i <= bounds.maxX / GRID; i++) {
       for (let j = Math.floor(bounds.minS / GRID) - 1; j <= bounds.maxS / GRID; j++) {
         if (atCup && i >= cupI - HALF && i < cupI + HALF && j >= cupJ - HALF && j < cupJ + HALF) continue;
         const x0 = i * GRID + nudge, x1 = (i + 1) * GRID - nudge, s0 = j * GRID + nudge, s1 = (j + 1) * GRID - nudge;
+        const hair = GRID * 0.001, [l, r, n, u] = [i * GRID + hair, (i + 1) * GRID - hair, j * GRID + hair, (j + 1) * GRID - hair];
+        if (onEdge.has(i + ',' + j) && ![[l, n], [r, n], [r, u], [l, u]].every((p) => goesOn(...p))) {
+          for (const { outline } of f.areas) {
+            const shape = cutToSquare(outline, i, j);
+            if (shape.length > 2) addShape(shape);
+          }
+          continue;
+        }
         if (!inside(x0, s0) && !inside(x1, s0) && !inside(x1, s1) && !inside(x0, s1)) continue;
         const a = gridVertex(i, j), b = gridVertex(i + 1, j), c = gridVertex(i + 1, j + 1), d = gridVertex(i, j + 1);
         floor.indices.push(a, b, c, a, c, d);
@@ -109,15 +159,7 @@ Golf.buildCourse = function (THREE, hole) {
     if (!hasCup) return floor;
     const h = HALF * GRID;
     const square = [[cup.x - h, cup.s - h], [cup.x + h, cup.s - h], [cup.x + h, cup.s + h], [cup.x - h, cup.s + h]];
-    const toV2 = (p) => new THREE.Vector2(p[0], p[1]);
-    const inner = ring.slice().reverse(), points = [...square, ...inner];
-    const base = floor.positions.length / 3;
-    points.forEach(([x, s]) => vertex(x, s));
-    for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(square.map(toV2), [inner.map(toV2)])) {
-      const [A, B, C] = [points[a], points[b], points[c]];
-      const ccw = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]) > 0;
-      floor.indices.push(base + a, base + (ccw ? b : c), base + (ccw ? c : b));
-    }
+    addShape(square, [ring.slice().reverse()]);
     return floor;
   });
 
