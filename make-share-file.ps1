@@ -5,8 +5,9 @@ $utf8 = New-Object System.Text.UTF8Encoding $false
 function Read-Part($name) { [IO.File]::ReadAllText((Join-Path $here $name), $utf8) }
 
 $page = Read-Part 'index.html'
-$page = $page.Replace('<link rel="stylesheet" href="style.css">', "<style>`n" + (Read-Part 'style.css') + '</style>')
-foreach ($m in [regex]::Matches($page, '<script src="(js/[^"]+)"></script>')) {
+$css = [regex]::Match($page, '<link rel="stylesheet" href="style\.css[^"]*">').Value
+$page = $page.Replace($css, "<style>`n" + (Read-Part 'style.css') + '</style>')
+foreach ($m in [regex]::Matches($page, '<script src="(js/[^"?]+)[^"]*"></script>')) {
   $page = $page.Replace($m.Value, "<script>`n" + (Read-Part $m.Groups[1].Value) + '</script>')
 }
 $out = Join-Path $here "Max's Minigolf.html"

@@ -2,10 +2,51 @@
 
 Play it here: https://maxburt.github.io/Max-s-Minigolf/
 
-A minigolf game for the browser, with nine holes, hats, jumping and rail grinding. Play alone, or press F to start a room and invite up to seven friends.
+A minigolf game for the browser, with nine holes, hats, jumping and rail grinding, for one to eight players. Built with [Three.js](https://threejs.org), [Rapier](https://rapier.rs) and [PeerJS](https://peerjs.com).
 
-Built with [Three.js](https://threejs.org), [Rapier](https://rapier.rs) and [PeerJS](https://peerjs.com).
+To play from these files, double-click `index.html`. It needs an internet connection, because the libraries load from a CDN. Nothing has to be installed.
 
-## Code
+- **Putt:** drag back from the ball and let go. Right-click or Esc cancels.
+- **Jump:** Space. It doesn't cost a stroke.
+- **Grind:** jump onto a rail to slide along it. Hold **A** or **D** to keep your balance (on a touch screen, hold the left or right side). Space hops off. Every hole has a normal way round, and at least one rail shortcut hidden in a pocket off the road. Rails only show up when your ball is near them.
+- **Look around:** drag anywhere else. Scroll to zoom.
+- **F** play with friends, **H** hats, **M** sound on or off, **R** restart the hole, **T** sliders for the ball's feel.
 
-The game's separate files are in [`source`](source), with their own [README](source/README.md). `index.html` is a packed copy of them, made automatically for the web page, so change the files in `source` instead.
+## Playing with friends
+
+1. Send your friends https://maxburt.github.io/Max-s-Minigolf/, or the file `Max's Minigolf.html`. It is the whole game in one file, and they double-click it to open it.
+2. Press F, choose **Start a game**, and tell them the room code.
+3. They press F, type the code and choose **Join**.
+
+Press **Enter** to chat. Up to 8 people play the same hole at once, and balls pass through each other. The host picks the hole, and everyone uses the host's ball-feel sliders. The room closes when the host leaves.
+
+Different versions can't play together, so everyone should reload the page after an update.
+
+Browsers connect to each other directly, introduced by the free public PeerJS service, so players' internet addresses are visible to each other and to that service. Only share a code with people you know.
+
+## Changing the game
+
+1. Edit a file, save it, and open `index.html` to try it.
+2. Right-click `save.ps1` and choose **Run with PowerShell** to make a save point (a Git commit). It asks what you changed.
+3. Right-click `publish.ps1` and choose **Run with PowerShell** to put it online. It makes a save point first, so step 2 is optional.
+
+Everything saved becomes public when it is published.
+
+## Files
+
+`tests.html` runs the physics checks. They include whether every hole can be finished within par without rails, and whether its hidden rails are real shortcuts. `tests.html?holes=1,2` checks only some holes.
+
+| File | What it does |
+| --- | --- |
+| `js/holes.js` | The holes, as data. Add a new one here |
+| `js/course.js` | Turns a hole into shapes |
+| `js/physics.js` | Ball physics, jumping and default tuning |
+| `js/view.js` | Graphics and camera |
+| `js/hats.js` | Hats |
+| `js/sound.js` | Sounds |
+| `js/online.js` | Rooms, and sharing balls and scores between players |
+| `js/main.js` | Controls, score, menus, game loop |
+| `js/checks.js` | Physics checks |
+| `make-share-file.ps1` | Packs the game into `Max's Minigolf.html` |
+| `save.ps1` | Makes a save point on this PC |
+| `publish.ps1` | Saves, then puts the game online |
