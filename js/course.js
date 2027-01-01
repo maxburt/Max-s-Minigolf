@@ -22,7 +22,9 @@ Golf.moverPose = function (m, time) {
   return { x: m.x + Math.cos(a) * m.orbit, s: m.s + Math.sin(a) * m.orbit, yaw: 0 };
 };
 
-Golf.buildCourse = function (THREE, hole) {
+// before is an earlier course of the same level, if there is one. Turf that is still the same
+// is taken from it, so the level editor can follow a drag.
+Golf.buildCourse = function (THREE, hole, before = null) {
   const WALL_THICKNESS = 0.25, WALL_HEIGHT = 0.35, GRID = 0.1;
   const SLAB = 0.35; // thickness of a raised platform
   const { height } = hole;
@@ -111,10 +113,20 @@ Golf.buildCourse = function (THREE, hole) {
     }
     return shape.filter((p, n) => { const q = shape[(n + 1) % shape.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-6; });
   }
+  if (!hole.floors) floors[0].key = hole.key;
   const turfs = floors.map((f) => {
     const { height, inside } = f, bounds = boundsOf(f.areas);
-    const floor = { positions: [], normals: [], indices: [], raised: f.raised };
-    const known = new Map();
+    // Leave room for the cup, in every floor that meets there.
+    const HALF = 5, hasCup = f === floorOf(cup), atCup = hasCup || Math.abs(height(cup.x, cup.s) - cup.y) < 0.3;
+    // Everything that this turf depends on, if the level says so.
+    const near = atCup && cup.x > bounds.minX - 1 && cup.x < bounds.maxX + 1 && cup.s > bounds.minS - 1 && cup.s < bounds.maxS + 1;
+    const key = f.key && JSON.stringify([f.key, f.raised, hasCup, near && [cup.x, cup.s]]);
+    const again = key && before?.turfs.find((t) => t.key === key);
+    if (again) return again;
+    const floor = { positions: [], normals: [], indices: [], raised: f.raised, key };
+    const firstI = Math.floor(bounds.minX / GRID) - 1, firstJ = Math.floor(bounds.minS / GRID) - 1;
+    const tall = Math.floor(bounds.maxS / GRID) - firstJ + 2;
+    const known = new Int32Array((Math.floor(bounds.maxX / GRID) - firstI + 2) * tall).fill(-1);
     const vertex = (x, s) => {
       const n = normalAt(x, s, height);
       floor.positions.push(x, height(x, s), -s);
@@ -122,13 +134,11 @@ Golf.buildCourse = function (THREE, hole) {
       return floor.positions.length / 3 - 1;
     };
     const gridVertex = (i, j) => {
-      const key = i + ',' + j;
-      if (!known.has(key)) known.set(key, vertex(i * GRID, j * GRID));
-      return known.get(key);
+      const spot = (i - firstI) * tall + j - firstJ;
+      if (known[spot] < 0) known[spot] = vertex(i * GRID, j * GRID);
+      return known[spot];
     };
-    // Leave room for the cup, in every floor that meets there.
-    const hasCup = f === floorOf(cup), atCup = hasCup || Math.abs(height(cup.x, cup.s) - cup.y) < 0.3;
-    const cupI = Math.round(cup.x / GRID), cupJ = Math.round(cup.s / GRID), HALF = 5;
+    const cupI = Math.round(cup.x / GRID), cupJ = Math.round(cup.s / GRID);
     const nudge = GRID * 0.1;
     // Flat pieces between any points, as [x, s], with an optional round hole.
     const addShape = (outer, holes = []) => {
@@ -147,19 +157,34 @@ Golf.buildCourse = function (THREE, hole) {
     }
     // Where another platform carries on at the same height, there is no edge to see.
     const goesOn = (x, s) => inside(x, s) || floors.some((o) => o !== f && o.inside(x, s) && Math.abs(o.height(x, s) - height(x, s)) < 0.05);
-    for (let i = Math.floor(bounds.minX / GRID) - 1; i <= bounds.maxX / GRID; i++) {
-      for (let j = Math.floor(bounds.minS / GRID) - 1; j <= bounds.maxS / GRID; j++) {
+    // The same test as inside, a row at a time: where each outline crosses the row.
+    const crossings = (s) => f.areas.map(({ outline }) => outline.flatMap(([xi, si], n) => {
+      const [xj, sj] = outline[(n || outline.length) - 1];
+      return (si > s) !== (sj > s) ? [(xj - xi) * (s - si) / (sj - si) + xi] : [];
+    })).filter((row) => row.length);
+    const inRow = (row, x) => {
+      for (const places of row) {
+        let hit = false;
+        for (const at of places) if (x < at) hit = !hit;
+        if (hit) return true;
+      }
+      return false;
+    };
+    const rows = [];
+    for (let j = firstJ; j <= bounds.maxS / GRID; j++) rows.push([crossings(j * GRID + nudge), crossings((j + 1) * GRID - nudge)]);
+    for (let i = firstI; i <= bounds.maxX / GRID; i++) {
+      for (let j = firstJ; j <= bounds.maxS / GRID; j++) {
         if (atCup && i >= cupI - HALF && i < cupI + HALF && j >= cupJ - HALF && j < cupJ + HALF) continue;
-        const x0 = i * GRID + nudge, x1 = (i + 1) * GRID - nudge, s0 = j * GRID + nudge, s1 = (j + 1) * GRID - nudge;
         const hair = GRID * 0.001, [l, r, n, u] = [i * GRID + hair, (i + 1) * GRID - hair, j * GRID + hair, (j + 1) * GRID - hair];
-        if (onEdge.has(i + ',' + j) && ![[l, n], [r, n], [r, u], [l, u]].every((p) => goesOn(...p))) {
+        if (onEdge.size && onEdge.has(i + ',' + j) && ![[l, n], [r, n], [r, u], [l, u]].every((p) => goesOn(...p))) {
           for (const { outline } of f.areas) {
             const shape = cutToSquare(outline, i, j);
             if (shape.length > 2) addShape(shape);
           }
           continue;
         }
-        if (!inside(x0, s0) && !inside(x1, s0) && !inside(x1, s1) && !inside(x0, s1)) continue;
+        const x0 = i * GRID + nudge, x1 = (i + 1) * GRID - nudge, [lower, upper] = rows[j - firstJ];
+        if (!inRow(lower, x0) && !inRow(lower, x1) && !inRow(upper, x1) && !inRow(upper, x0)) continue;
         const a = gridVertex(i, j), b = gridVertex(i + 1, j), c = gridVertex(i + 1, j + 1), d = gridVertex(i, j + 1);
         floor.indices.push(a, b, c, a, c, d);
       }
@@ -244,7 +269,13 @@ Golf.buildCourse = function (THREE, hole) {
   let low = 0, high = 0;
   if (hole.floors) {
     low = Infinity; high = -Infinity;
-    for (const { positions } of turfs) for (let i = 1; i < positions.length; i += 3) { low = Math.min(low, positions[i]); high = Math.max(high, positions[i]); }
+    for (const turf of turfs) {
+      if (!turf.reach) {
+        turf.reach = [Infinity, -Infinity];
+        for (let i = 1; i < turf.positions.length; i += 3) turf.reach = [Math.min(turf.reach[0], turf.positions[i]), Math.max(turf.reach[1], turf.positions[i])];
+      }
+      low = Math.min(low, turf.reach[0]); high = Math.max(high, turf.reach[1]);
+    }
     for (const { line } of rails) for (const { y } of line) { low = Math.min(low, y); high = Math.max(high, y); }
   }
 

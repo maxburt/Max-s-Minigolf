@@ -199,11 +199,17 @@ Golf.createLevels = function () {
     const hole = copy(level);
     for (const m of hole.movers) if (m.kind === 'spin') hole.objects.push({ kind: 'post', x: m.x, s: m.s, radius: 0.26, on: m.on });
     hole.height = heightOf(level);
+    // What the turf of platform i depends on, for course.js. At an open side it also meets other platforms.
+    const shapeOf = ({ outline, open, lift, flat, ramp }) => [outline, open, lift, !!flat, ramp];
+    const everyArea = [level.ground, level.areas.map(shapeOf)];
+    hole.key = JSON.stringify(everyArea);
     // A level that is all on its own ground needs only one floor, like the original holes.
     const { slopes, humps, bowl, base } = level.ground, plain = !slopes.length && !humps.length && !bowl && !base;
     if (level.hills.length || level.areas.some((a) => a.lift || a.ramp || a.tall?.length || (a.flat && !plain))) {
       const all = heights(level, hole.height);
-      hole.floors = all.map((height, i) => ({ height, raised: !!(level.areas[i].lift || level.areas[i].ramp) || overAnother(level, all, i) || hillsOn(level, i).some(({ h }) => h < -0.1) }));
+      hole.floors = all.map((height, i) => ({ height,
+        key: JSON.stringify(level.areas[i].open.length ? [i, everyArea, level.hills] : [level.ground, shapeOf(level.areas[i]), hillsOn(level, i)]),
+        raised: !!(level.areas[i].lift || level.areas[i].ramp) || overAnother(level, all, i) || hillsOn(level, i).some(({ h }) => h < -0.1) }));
     }
     const on = (v) => hole.floors ? indexOn(level, v) : undefined;
     for (const k of ['tee', 'cup']) hole[k][2] = on(hole[k][2]);

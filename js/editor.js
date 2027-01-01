@@ -18,7 +18,7 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
   let drag = null, trouble = null, lastPress = null;
   const look = { x: 0, s: 0, scale: 0.05 };   // middle of the plan, and metres per pixel
   const focus = { x: 0, y: 0, z: 0 };          // what the 3D preview looks at
-  let planStale = true, courseStale = true, cost = 0, builtAt = 0, clock = 0, shading = '';
+  let planStale = true, courseStale = true, cost = 0, built = null, builtAt = 0, clock = 0, shading = '';
   let ownOrbit = { yaw: 0, pitch: 0.95, distance: 30 }, gameOrbit;
 
   // ---- Undo and redo: the level as text, after every change since it was opened.
@@ -945,7 +945,8 @@ Golf.createEditor = function (THREE, { store, view, toast, play, close }) {
       // A big level takes a moment to build, so leave time in between for the drag itself.
       if (courseStale && !trouble && (!drag || now - builtAt > cost * 1.5)) {
         courseStale = false;
-        view.load(Golf.buildCourse(THREE, L.toHole(level)));
+        built = Golf.buildCourse(THREE, L.toHole(level), built);
+        view.load(built);
         builtAt = performance.now();
         cost = builtAt - now;
       }

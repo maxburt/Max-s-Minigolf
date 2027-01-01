@@ -83,7 +83,9 @@ Golf.createView = function (THREE, canvas) {
   // the level editor can rebuild a hole many times a second.
   let old = null;
   function dropOld() {
-    old?.traverse((o) => { o.geometry?.dispose(); for (const m of [o.material ?? []].flat()) { m.map?.dispose(); m.dispose(); } });
+    // Turf that the new hole still uses stays on the graphics card.
+    const kept = new Set(course.turfs.flatMap((t) => t.drawn ?? []));
+    old?.traverse((o) => { if (!kept.has(o.geometry)) o.geometry?.dispose(); for (const m of [o.material ?? []].flat()) { m.map?.dispose(); m.dispose(); } });
     old = null;
   }
 
@@ -120,16 +122,21 @@ Golf.createView = function (THREE, canvas) {
       ? Object.fromEntries(Object.entries(ground).map(([name, m]) => { const own = m.clone(); own.transparent = true; return [name, own]; })) : ground);
     platforms = course.floors.flatMap((floor, i) => floor.raised ? [{ floor, look: Object.values(looks[i]), opacity: 1 }] : []);
     course.turfs.forEach((turf, n) => {
-      const floorGeometry = geometryFrom(turf), uv = [], at = turf.positions;
-      for (let i = 0; i < at.length; i += 3) uv.push(0, (at[i + 2] + at[i]) / 2);
-      floorGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-      const top = add(floorGeometry, looks[n].turf);
-      top.castShadow = turf.raised;
-      if (!turf.raised) return;
-      // Its underside is the same shape, lower down and facing the other way.
-      const indices = [];
-      for (let i = 0; i < turf.indices.length; i += 3) indices.push(turf.indices[i], turf.indices[i + 2], turf.indices[i + 1]);
-      add(geometryFrom({ positions: at.map((v, i) => i % 3 === 1 ? v - course.SLAB : v), indices }), looks[n].stone);
+      if (!turf.drawn) {
+        const floorGeometry = geometryFrom(turf), uv = [], at = turf.positions;
+        for (let i = 0; i < at.length; i += 3) uv.push(0, (at[i + 2] + at[i]) / 2);
+        floorGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        turf.drawn = [floorGeometry];
+        if (turf.raised) {
+          // Its underside is the same shape, lower down and facing the other way.
+          const indices = [];
+          for (let i = 0; i < turf.indices.length; i += 3) indices.push(turf.indices[i], turf.indices[i + 2], turf.indices[i + 1]);
+          turf.drawn.push(geometryFrom({ positions: at.map((v, i) => i % 3 === 1 ? v - course.SLAB : v), indices }));
+        }
+      }
+      const [topShape, underside] = turf.drawn;
+      add(topShape, looks[n].turf).castShadow = turf.raised;
+      if (underside) add(underside, looks[n].stone);
     });
     add(geometryFrom(course.cupMesh), mat(0x1d2433, { side: THREE.DoubleSide })).castShadow = false;
     const rim = add(new THREE.RingGeometry(cup.radius, cup.radius + 0.035, 40), mat(0xfff3dc), cup.x, cup.y + 0.004, -cup.s);
@@ -137,10 +144,18 @@ Golf.createView = function (THREE, canvas) {
     rim.castShadow = false;
 
     // Walls follow the ground, so one beside a slope is a strip of short pieces.
-    // bottom and top give the heights at the piece's two ends.
-    const beam = (length, width, bottom, top) => {
-      const g = new THREE.BoxGeometry(length, 1, width).toNonIndexed(), p = g.attributes.position;
-      for (let i = 0; i < p.count; i++) p.setY(i, (p.getY(i) > 0 ? top : bottom)[p.getX(i) > 0 ? 1 : 0]);
+    // The strip is one shape, because hundreds of small ones are slow to draw.
+    // Each piece is { from, to, bottom, top }, with the heights at its two ends.
+    const box = new THREE.BoxGeometry(1, 1, 1).toNonIndexed().attributes.position;
+    const strip = (pieces, width) => {
+      const at = new Float32Array(pieces.length * box.count * 3), g = new THREE.BufferGeometry();
+      pieces.forEach(({ from, to, bottom, top }, n) => {
+        for (let i = 0; i < box.count; i++) {
+          const end = box.getX(i) > 0 ? 1 : 0;
+          at.set([end ? to : from, (box.getY(i) > 0 ? top : bottom)[end], box.getZ(i) * width], (n * box.count + i) * 3);
+        }
+      });
+      g.setAttribute('position', new THREE.BufferAttribute(at, 3));
       g.computeVertexNormals();
       return g;
     };
@@ -159,15 +174,18 @@ Golf.createView = function (THREE, canvas) {
         return along > e.from && along < e.to && across > -0.05 && across < course.WALL_THICKNESS + 0.05 && y < e.ground(along) + e.wall && y > e.low - course.SLAB;
       }, wood, cap);
       const t = course.WALL_THICKNESS, yaw = Math.atan2(e.dir[1], e.dir[0]), side = (e.open ? -t : t) / 2;
+      const sides = [], caps = [];
       for (let i = 1; i < e.cuts.length; i++) {
-        const from = e.cuts[i - 1], to = e.cuts[i], mid = (from + to) / 2;
-        const x = e.a[0] + e.dir[0] * mid + e.out[0] * side, s = e.a[1] + e.dir[1] * mid + e.out[1] * side;
+        const from = e.cuts[i - 1], to = e.cuts[i];
         const top = [from, to].map((d) => e.ground(d) + (e.open ? -0.01 : e.wall));
         const under = top.map((h) => h - 0.06);
         const bottom = [from, to].map((d) => e.raised ? e.ground(d) - course.SLAB : -0.55);
-        add(beam(to - from, t, bottom, under), e.open ? stone : wood, x, 0, -s).rotation.y = yaw;
-        add(beam(to - from, t, under, top), cap, x, 0, -s).rotation.y = yaw;
+        sides.push({ from, to, bottom, top: under });
+        caps.push({ from, to, bottom: under, top });
       }
+      const x = e.a[0] + e.out[0] * side, s = e.a[1] + e.out[1] * side;
+      add(strip(sides, t), e.open ? stone : wood, x, 0, -s).rotation.y = yaw;
+      add(strip(caps, t), cap, x, 0, -s).rotation.y = yaw;
     }
 
     // Rock underneath, so the course floats.
