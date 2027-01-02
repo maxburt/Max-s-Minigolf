@@ -21,7 +21,7 @@ Golf.start = function (THREE, RAPIER) {
   const online = Golf.createOnline({
     start: onlineStart, end: onlineEnd, hole: onlineHole, players: showPlayers,
     joined: (name) => toast(`${name} joined`), left: (name) => toast(`${name} left`),
-    chat: showChat,
+    chat: showChat, detour: () => { $('friendsStatus').textContent = 'Still connecting. Trying another way in…'; },
   });
 
   // ---- Score
@@ -417,7 +417,7 @@ Golf.start = function (THREE, RAPIER) {
     $('joinForm').querySelector('button').disabled = online.busy;
     if (!on) return;
     $('roomCode').textContent = online.code;
-    $('roomHelp').textContent = guest ? 'The host picks the hole.' : `${location.protocol.startsWith('http') ? 'Copy the invite and send it to friends. It opens the game with this code filled in.' : 'Friends open their copy of the game, press F and enter this code.'} You pick the hole for everyone, or one of your own levels at the top left.`;
+    $('roomHelp').textContent = guest ? 'The host picks the hole.' : `${location.protocol.startsWith('http') ? 'Friends press F and enter this code, or open the link, which fills it in.' : 'Friends open their copy of the game, press F and enter this code.'} You pick the hole for everyone, or one of your own levels at the top left.`;
   }
   function onlineStart() {
     // Everyone plays with the host's tuning while the game lasts.
@@ -473,10 +473,12 @@ Golf.start = function (THREE, RAPIER) {
   });
   $('leave').addEventListener('click', () => { online.leave(); backToSolo(); });
   // A web address can carry the code. A file on someone's computer can't.
-  const invite = () => location.protocol.startsWith('http') ? `${location.href.split('#')[0]}#join=${online.code}` : online.code;
-  $('copyCode').addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(invite()); toast('Invite copied'); } catch { toast('Could not copy. Select the code instead.'); }
-  });
+  async function copy(what, done) {
+    try { await navigator.clipboard.writeText(what); toast(done); } catch { toast('Could not copy. Select the code instead.'); }
+  }
+  $('copyCode').addEventListener('click', () => copy(online.code, 'Code copied'));
+  $('copyLink').addEventListener('click', () => copy(`${location.href.split('#')[0]}#join=${online.code}`, 'Link copied'));
+  $('copyLink').hidden = !location.protocol.startsWith('http');
   $('version').textContent = `Game version ${online.version}. Friends need the same one.`;
   $('playerName').value = store.get('name') ?? '';
   $('playerName').addEventListener('change', () => {

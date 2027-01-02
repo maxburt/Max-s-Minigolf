@@ -22,7 +22,7 @@ Press **Enter** to chat. Up to 8 people play the same hole at once, and balls pa
 
 Different versions can't play together, so everyone should reload the page after an update.
 
-Browsers connect to each other directly, introduced by the free public PeerJS service, so players' internet addresses are visible to each other and to that service. Only share a code with people you know.
+Browsers connect to each other directly, introduced by the free public PeerJS service, so players' internet addresses are visible to each other and to that service. When a network doesn't allow that, the game goes through HiveMQ's free public message service instead, encrypted with a key made from the room code. Only share a code with people you know.
 
 ## Making levels
 
@@ -66,6 +66,7 @@ Everything saved becomes public when it is published.
 | `js/hats.js` | Hats |
 | `js/sound.js` | Sounds |
 | `js/online.js` | Rooms, and sharing balls and scores between players |
+| `js/relay.js` | The way round for networks that block direct connections |
 | `js/levels.js` | Levels from the editor: checking, saving as data, turning into a hole |
 | `js/new-holes.js` | The last three holes, made of the level editor's pieces |
 | `js/editor.js` | The level editor |

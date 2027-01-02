@@ -1,6 +1,6 @@
 // Online play. One player hosts a room and friends join with its code. Browsers
-// talk to each other directly (WebRTC). The free PeerJS service only introduces
-// them, and relays the traffic when a direct connection isn't possible.
+// talk to each other directly (WebRTC), and the free PeerJS service introduces
+// them. When a direct connection isn't possible, relay.js passes everything on.
 //
 // Every player simulates their own ball and sends where it is. The host keeps
 // the list of players, picks the hole, and passes everything along. A hole can also be
@@ -16,6 +16,8 @@ Golf.createOnline = function (on) {
   const MAX_PLAYERS = Golf.PLAYER_COLORS.length;
   const SILENCE = 15000;   // drop a player after this long without a word
   const DELAY = 150;       // friends are drawn this far in the past, so they move smoothly
+  const RELAY_DELAY = 450; // the same when someone comes in through the relay, which is slower
+  const DIRECT_TIME = 5000; // how long a direct connection may take before the relay is tried too
 
   // Players need the same holes and physics, or balls would roll through walls.
   const version = (() => {
@@ -108,7 +110,9 @@ Golf.createOnline = function (on) {
     session = null;
     s.timers.forEach(clearInterval);
     clearTimeout(s.patience);
+    clearTimeout(s.detour);
     s.peer?.destroy();
+    s.relay?.close();
     on.end(reason, s.ready);
   }
   function every(s, ms, task) { s.timers.push(setInterval(task, ms)); }
@@ -128,10 +132,11 @@ Golf.createOnline = function (on) {
     session = null;
     s.timers.forEach(clearInterval);
     clearTimeout(s.patience);
+    clearTimeout(s.detour);
     if (s.isHost) broadcast(s, { t: 'bye' });
     else send(s.conn, { t: 'bye' });
     // Give the goodbye a moment to go out.
-    setTimeout(() => s.peer?.destroy(), 300);
+    setTimeout(() => { s.peer?.destroy(); s.relay?.close(); }, 300);
   };
   addEventListener('pagehide', () => online.leave());
 
@@ -161,6 +166,7 @@ Golf.createOnline = function (on) {
       s.ready = true;
       s.room = { ...room, serial: 1, round: 1, startedAt: performance.now() };
       s.players = [{ id: 0, color: 0, ...cleanMe(mine) }];
+      s.relay = Golf.relay.host(s.code, (conn) => { if (s === session) welcome(s, conn); });
       on.start();
     });
     s.peer.on('connection', (conn) => { if (s === session) welcome(s, conn); });
@@ -267,22 +273,42 @@ Golf.createOnline = function (on) {
   online.join = async function (code) {
     const s = begin(false, online.cleanCode(code));
     if (s.code.length !== CODE_LENGTH) return end(s, `A room code has ${CODE_LENGTH} letters and numbers.`);
-    let Peer;
-    try { Peer = await loadLibrary(); } catch { return end(s, 'Could not load the online part of the game. Check your internet connection.'); }
-    if (s !== session) return;
-    s.peer = new Peer({ secure: true });
-    s.patience = setTimeout(() => end(s, 'Could not reach that game. One of your networks may be blocking it.'), 25000);
-    s.peer.on('error', (error) => {
-      if (s.ready) return;
-      end(s, error.type === 'peer-unavailable' ? 'No game found with that code. Check it, and that your friend still has the game open.'
-        : 'Could not connect. Try again in a minute.');
-    });
-    s.peer.on('open', () => {
+    s.patience = setTimeout(() => end(s, s.problem || 'Could not reach that game. Check the code, and that your friend still has the game open. If it is right, try another network.'), 25000);
+    // The first way in that opens is the one that counts.
+    const use = (conn) => {
+      conn.on('open', () => {
+        if (s !== session || s.conn) return conn.close();
+        s.conn = conn;
+        clearTimeout(s.detour);
+        if (conn.relay) s.peer?.destroy();
+        else s.relay?.close();
+        send(conn, { t: 'hello', version, me: cleanMe(mine) });
+      });
+      conn.on('data', (m) => { if (s === session && conn === s.conn && m) fromHost(s, m); });
+      conn.on('close', () => { if (conn === s.conn) end(s, 'The connection to the game was lost.'); });
+    };
+    const detour = (problem) => {
       if (s !== session || s.conn) return;
-      s.conn = s.peer.connect(PREFIX + s.code, { reliable: true, serialization: 'json' });
-      s.conn.on('open', () => send(s.conn, { t: 'hello', version, me: cleanMe(mine) }));
-      s.conn.on('data', (m) => { if (s === session && m) fromHost(s, m); });
-      s.conn.on('close', () => end(s, 'The connection to the game was lost.'));
+      if (problem) s.problem = problem;
+      if (s.relay) return;
+      on.detour();
+      s.relay = Golf.relay.join(s.code);
+      use(s.relay);
+      // Without an answer there either, the game isn't there.
+      s.relay.on('ready', () => setTimeout(() => { if (!s.conn && s.problem) end(s, s.problem); }, 5000));
+    };
+    s.detour = setTimeout(detour, DIRECT_TIME);
+    let Peer;
+    try { Peer = await loadLibrary(); } catch { return detour('Could not load the online part of the game. Check your internet connection.'); }
+    if (s !== session || s.conn) return;
+    s.peer = new Peer({ secure: true });
+    s.peer.on('error', (error) => detour(error.type === 'peer-unavailable' ? 'No game found with that code. Check it, and that your friend still has the game open.'
+      : 'Could not connect. Try again in a minute.'));
+    s.peer.on('open', () => {
+      if (s !== session || s.direct) return;
+      s.direct = s.peer.connect(PREFIX + s.code, { reliable: true, serialization: 'json' });
+      use(s.direct);
+      s.direct.on('error', () => detour());
     });
   };
 
@@ -373,7 +399,7 @@ Golf.createOnline = function (on) {
   online.ballOf = function (id) {
     const list = session?.balls.get(id);
     if (!list) return null;
-    const time = online.now() - DELAY;
+    const time = online.now() - (session.conn?.relay || [...session.guests].some((g) => g.conn.relay) ? RELAY_DELAY : DELAY);
     let i = list.findIndex((b) => b[0] > time);
     if (i < 0) i = list.length - 1;
     const b = list[i], a = list[Math.max(0, i - 1)];
