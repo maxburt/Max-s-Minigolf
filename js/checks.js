@@ -386,7 +386,7 @@ Golf.runChecks = async function (THREE, RAPIER) {
       const grinding = reach(50, 0.25, () => spot.angle + (random() - 0.5) * 0.12, true);
       await check(`${hole.name}: rail ${n + 1} is a shortcut`, grinding < plain - 6, `${f(grinding)} m left from ${f(start)}, against ${f(plain)} the normal way`);
       const away = Math.hypot(rail.line[0].x - course.tee.x, -rail.line[0].z - course.tee.s);
-      await check(`${hole.name}: rail ${n + 1} can't be seen from the tee`, away > 7 && course.inside(spot.x, spot.s), `${f(away)} m away`);
+      await check(`${hole.name}: rail ${n + 1} starts away from the tee`, away > 7 && course.inside(spot.x, spot.s), `${f(away)} m away`);
     }
     await check(`${hole.name}: is long`, total > (hole.route ? 50 : 60), `${f(total)} m from tee to cup`);
   }

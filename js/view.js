@@ -3,7 +3,6 @@ window.Golf = window.Golf || {};
 
 Golf.createView = function (THREE, canvas) {
   let course, level, movers = [], flag, platforms = [], screens = [], climb = 0;
-  const showAll = { value: 0 };
   const R = Golf.BALL_RADIUS;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -248,30 +247,16 @@ Golf.createView = function (THREE, canvas) {
       return { m, mesh };
     });
 
-    // Rails are secret: dull, without shadows, and only there when your ball is near.
-    // The level editor shows them all.
-    const secret = (material) => {
-      material.onBeforeCompile = (shader) => {
-        shader.uniforms.ballAt = { value: ball.position };
-        shader.uniforms.showAll = showAll;
-        shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 placeAt;')
-          .replace('#include <begin_vertex>', '#include <begin_vertex>\nplaceAt = (modelMatrix * vec4(position, 1.0)).xyz;');
-        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 placeAt;\nuniform vec3 ballAt;\nuniform float showAll;')
-          .replace('#include <opaque_fragment>', 'diffuseColor.a *= max(showAll, 1.0 - smoothstep(4.5, 7.5, distance(placeAt, ballAt)));\n#include <opaque_fragment>');
-      };
-      material.transparent = true;
-      return material;
-    };
-    const metal = secret(mat(0x8d7f95, { roughness: 0.4 })), leg = secret(mat(0x3b3350));
+    const metal = mat(0xd9d3e6, { roughness: 0.35 }), leg = mat(0x3b3350);
     for (const rail of course.rails) {
       const r = course.RAIL_RADIUS;
-      add(new THREE.TubeGeometry(rail.curve, rail.pieces, r, 8), metal, 0, -r).castShadow = false;
-      for (const end of [rail.line[0], rail.line.at(-1)]) add(new THREE.SphereGeometry(r * 1.7, 12, 8), metal, end.x, end.y - r, end.z).castShadow = false;
+      add(new THREE.TubeGeometry(rail.curve, rail.pieces, r, 8), metal, 0, -r);
+      for (const end of [rail.line[0], rail.line.at(-1)]) add(new THREE.SphereGeometry(r * 1.7, 12, 8), metal, end.x, end.y - r, end.z);
     }
     for (const { top, yaw, x, s, feet } of course.legs) {
       for (const foot of feet) {
         const h = top - 0.03 - foot.ground;
-        add(new THREE.CylinderGeometry(course.LEG_RADIUS, course.LEG_RADIUS, h, 8), leg, foot.x, foot.ground + h / 2, -foot.s).castShadow = false;
+        add(new THREE.CylinderGeometry(course.LEG_RADIUS, course.LEG_RADIUS, h, 8), leg, foot.x, foot.ground + h / 2, -foot.s);
       }
       add(new THREE.BoxGeometry(0.68, 0.035, 0.05), leg, x, top - 0.045, -s).rotation.y = yaw;
     }
@@ -470,7 +455,7 @@ Golf.createView = function (THREE, canvas) {
     camera.updateProjectionMatrix();
   };
 
-  // For the level editor: look at a spot instead of the ball, show every rail, and
+  // For the level editor: look at a spot instead of the ball, and
   // point an arrow at what is selected. Call it with null to go back to the game.
   const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.5, 4), new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false }));
   arrow.rotation.x = Math.PI;
@@ -479,7 +464,6 @@ Golf.createView = function (THREE, canvas) {
   let lookAt = null;
   view.inspect = function (spot, marked) {
     lookAt = spot;
-    showAll.value = spot ? 1 : 0;
     arrow.visible = !!marked;
     if (marked) arrow.position.set(marked.x, marked.y, marked.z);
   };

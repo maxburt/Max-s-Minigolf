@@ -8,7 +8,7 @@ To play from these files, double-click `index.html`. It needs an internet connec
 
 - **Putt:** drag back from the ball and let go. Right-click or Esc cancels.
 - **Jump:** Space. A tap is a small jump, and holding it jumps higher. It doesn't cost a stroke, but each landing slows the ball, so jumping over and over gets you no further than rolling.
-- **Grind:** jump onto a rail to slide along it. Hold **A** or **D** to keep your balance (on a touch screen, hold the left or right side). Space hops off. Every hole has a normal way round, and at least one rail shortcut hidden in a pocket off the road. Rails only show up when your ball is near them.
+- **Grind:** jump onto a rail to slide along it. Hold **A** or **D** to keep your balance (on a touch screen, hold the left or right side). Space hops off. Every hole has a normal way round, and at least one rail shortcut that starts in a pocket off the road.
 - **Look around:** drag anywhere else. Scroll to zoom.
 - **F** play with friends, **E** level editor, **H** hats, **M** sound on or off, **R** restart the hole, **T** sliders for the ball's feel.
 
@@ -54,7 +54,7 @@ Everything saved becomes public when it is published.
 
 ## Files
 
-`tests.html` runs the physics checks. They include whether every hole can be finished within par without rails, and whether its hidden rails are real shortcuts. `tests.html?holes=1,2` checks only some holes.
+`tests.html` runs the physics checks. They include whether every hole can be finished within par without rails, and whether its rails are real shortcuts. `tests.html?holes=1,2` checks only some holes.
 
 | File | What it does |
 | --- | --- |

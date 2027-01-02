@@ -11,7 +11,7 @@
 // objects: [name, leg, at, side offset, radius], anything from objects.js, such as
 //          ['post', 1, 9, 0.5, 0.35]. Leave out the radius for the normal size
 // blocks: [leg, at, side offset, half width]
-// rails:  hidden shortcuts, as points [x, s, height] the rail's top passes through. A jump
+// rails:  shortcuts, as points [x, s, height] the rail's top passes through. A jump
 //         reaches about 0.45 above the ground, and the ball fits under a rail 0.32
 //         above it. Keep a rail 0.45 above the ground where it crosses a wall.
 // A side is 1 for right and -1 for left, facing away from the tee.
@@ -164,7 +164,7 @@ window.Golf = window.Golf || {};
   Golf.HOLES = [
     {
       name: 'Lantern Bend', par: 6,
-      hint: 'Drag back from the ball and let go to putt. Space jumps, and holding it jumps higher. Every hole hides a rail somewhere off the road. Jump on, and balance with A and D.',
+      hint: 'Drag back from the ball and let go to putt. Space jumps, and holding it jumps higher. Every hole has a rail shortcut somewhere off the road. Jump on, and balance with A and D.',
       path: [[0, -1.5], [0, 14], [12, 14], [12, 2], [22, 2], [22, 24], [10, 24]],
       humps: [[0, 5, 9, 0.45], [4, 14.5, 18, 0.4]],
       wide: [[4, 5, 13, 2.6]],
@@ -224,7 +224,7 @@ window.Golf = window.Golf || {};
     },
     {
       name: 'Rail Yard', par: 7,
-      hint: 'The road goes right around the yard and ends in the middle. This yard hides two rails.',
+      hint: 'The road goes right around the yard and ends in the middle. This yard has two rails.',
       path: [[0, -1.5], [0, 10], [18, 10], [18, 28], [0, 28], [0, 19], [9, 19]],
       wide: [[3, 5, 12, 2.4]],
       objects: [['post', 0, 6, 0, 0.3], ['post', 3, 7, 0.9, 0.35], ['post', 3, 10, -0.9, 0.35]],
