@@ -52,6 +52,7 @@ Golf.createLevels = function () {
   }
 
   function fromHole(hole) {
+    if (hole.level) return clean({ ...copy(hole.level), name: `My ${hole.name}` });
     const { path, base, slopes, humps, bowl } = hole;
     return clean({
       ...blank(), ...copy({ par: hole.par, colors: hole.colors, tee: hole.tee, cup: hole.cup, areas: hole.areas.map(untangle), blocks: hole.blocks, movers: hole.movers, rails: hole.rails }),

@@ -8,7 +8,7 @@ header, nav, .panel, #result, #hint, #toast, #jump { position: fixed; }
 header, .panel, #hint, #toast, #result { background: rgba(42, 36, 68, .82); border-radius: 12px; }
 header { top: 16px; left: 16px; display: grid; gap: 6px; padding: 12px 16px; }
 h1 { font-size: 22px; line-height: 1.2; color: #ffd27a; }
-#holes { display: flex; gap: 5px; }
+#holes { display: grid; grid-template-columns: repeat(6, 30px); gap: 5px; }
 #holes button { width: 30px; padding: 4px 0; }
 #ownLevels { font: inherit; width: 100%; padding: 5px 6px; color: #2a2444; background: #fff6e6; border: 0; border-radius: 8px; }
 #score { display: flex; flex-wrap: wrap; gap: 2px 16px; }

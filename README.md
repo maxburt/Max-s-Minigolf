@@ -2,7 +2,7 @@
 
 Play it here: https://maxburt.github.io/Max-s-Minigolf/
 
-A minigolf game for the browser, with nine holes, hats, jumping and rail grinding, for one to eight players. Built with [Three.js](https://threejs.org), [Rapier](https://rapier.rs) and [PeerJS](https://peerjs.com).
+A minigolf game for the browser, with twelve holes, hats, jumping and rail grinding, for one to eight players. Built with [Three.js](https://threejs.org), [Rapier](https://rapier.rs) and [PeerJS](https://peerjs.com).
 
 To play from these files, double-click `index.html`. It needs an internet connection, because the libraries load from a CDN. Nothing has to be installed.
 
@@ -28,7 +28,7 @@ Browsers connect to each other directly, introduced by the free public PeerJS se
 
 Press **E** or choose **Level editor**. The plan is on the left and a live 3D preview is on the right.
 
-- It opens on a copy of the hole you were playing. The menu at the top left starts an empty level, copies another hole, or opens a saved level. The nine holes themselves never change.
+- It opens on a copy of the hole you were playing. The menu at the top left starts an empty level, copies another hole, or opens a saved level. The twelve holes themselves never change.
 - Drag the tee (T), the cup (C), corners, walls, posts and other objects, blocks, gates, spinners, moons and rail points. Arrow keys nudge what is selected, and Delete removes it.
 - **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y) go back and forth through every change since you opened the level. Reloading the page or opening another level clears the list.
 - Click a wall to take it away, add a corner, or extend the course from there. Double-clicking a wall adds a corner too. Click a piece to change its size or speed.
@@ -42,7 +42,7 @@ Press **E** or choose **Level editor**. The plan is on the left and a live 3D pr
 
 At full power, the ball can climb about 3 metres. Changing hills can't be done yet: a copied hole keeps the hills it has, where they are.
 
-To play your levels with friends, start a game and pick one from **Play one of your levels** at the top left. It lists the levels you have saved. Starting a game during a test play puts everyone on that level straight away. The level is sent to your friends by itself, and only you need to have it. Your own levels don't count towards the nine-hole round.
+To play your levels with friends, start a game and pick one from **Play one of your levels** at the top left. It lists the levels you have saved. Starting a game during a test play puts everyone on that level straight away. The level is sent to your friends by itself, and only you need to have it. Your own levels don't count towards the twelve-hole round.
 
 ## Changing the game
 
@@ -67,6 +67,7 @@ Everything saved becomes public when it is published.
 | `js/sound.js` | Sounds |
 | `js/online.js` | Rooms, and sharing balls and scores between players |
 | `js/levels.js` | Levels from the editor: checking, saving as data, turning into a hole |
+| `js/new-holes.js` | The last three holes, made of the level editor's pieces |
 | `js/editor.js` | The level editor |
 | `js/main.js` | Controls, score, menus, game loop |
 | `js/checks.js` | Physics checks |

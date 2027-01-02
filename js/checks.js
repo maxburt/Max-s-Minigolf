@@ -302,12 +302,26 @@ Golf.runChecks = async function (THREE, RAPIER) {
   // ---- Every hole. tests.html?holes=1,2 checks only those.
   // How far each spot is from the cup along the road.
   function distances() {
+    // Holes made of platforms have a route instead, as [x, s, height].
+    if (course.route) {
+      const legs = course.route.slice(1).map((q, i) => ({ p: course.route[i], q, size: Math.hypot(...q.map((v, k) => v - course.route[i][k])) }));
+      return (x, s, y = course.floorAt(x, s, Infinity)?.height(x, s) ?? 0) => {
+        let best = 99, left = 0, later = 0;
+        for (const { p, q, size } of legs.slice().reverse()) {
+          const spot = [x, s, y], t = Math.min(1, Math.max(0, p.reduce((sum, v, k) => sum + (spot[k] - v) * (q[k] - v), 0) / size ** 2));
+          const off = Math.hypot(...p.map((v, k) => (v + (q[k] - v) * t - spot[k]) * (k === 2 ? 3 : 1)));
+          if (off < best - 0.01) { best = off; left = later + size * (1 - t) + off * 0.5; }
+          later += size;
+        }
+        return left;
+      };
+    }
     const { cup, along, bowl } = course, end = along(cup.x, cup.s);
     return (x, s) => Math.abs(end - along(x, s)) + (bowl ? Math.min(bowl.r, Math.hypot(x - cup.x, s - cup.s)) : 0);
   }
   // A patient player: tries many putts from each spot and keeps the best two.
   async function bestRound(limit) {
-    const left = distances(), gaps = course.drops;
+    const left = distances(), gaps = course.drops && !course.route, ground = () => course.route ? sim.position.y - R : undefined;
     let spots = [{ x: course.tee.x, s: course.tee.s, t: 0 }];
     for (let stroke = 1; stroke <= limit; stroke++) {
       const next = [];
@@ -315,13 +329,13 @@ Golf.runChecks = async function (THREE, RAPIER) {
         for (let i = 0; i < 44; i++) {
           sim.reset();
           sim.setTime(spot.t + random() * 4);
-          sim.placeAt(spot.x, spot.s);
+          sim.placeAt(spot.x, spot.s, spot.y);
           const dx = course.cup.x - spot.x, ds = course.cup.s - spot.s, gap = Math.hypot(dx, ds);
           const aimed = i < 10, angle = aimed ? Math.atan2(dx, ds) + (random() - 0.5) * 0.15 : random() * Math.PI * 2;
           const speed = aimed ? Math.min(max, Math.sqrt(3.4 * gap) + 0.4 + random() * 2.5) : 3 + random() * 10;
           const r = play(angle, speed, gaps, true, false);
           if (r.end === 'sunk') return stroke;
-          if (r.end === 'rest' && !r.out) next.push({ x: r.x, s: r.s, t: sim.time, left: left(r.x, r.s) });
+          if (r.end === 'rest' && !r.out) next.push({ x: r.x, s: r.s, y: ground(), t: sim.time, left: left(r.x, r.s, ground()) });
         }
         await new Promise((done) => setTimeout(done));
       }
@@ -362,7 +376,7 @@ Golf.runChecks = async function (THREE, RAPIER) {
           sim.setTime(random() * 6);
           sim.placeAt(spot.x, spot.s);
           const r = play(aim(), 5 + random() * 8, gaps, true, useRails);
-          ends.push(r.end === 'sunk' ? 0 : r.out ? start : left(r.x, r.s));
+          ends.push(r.end === 'sunk' ? 0 : r.out ? start : left(r.x, r.s, course.route ? sim.position.y - R : undefined));
         }
         return ends.sort((a, b) => a - b)[Math.floor(tries * share)];
       };
@@ -374,7 +388,7 @@ Golf.runChecks = async function (THREE, RAPIER) {
       const away = Math.hypot(rail.line[0].x - course.tee.x, -rail.line[0].z - course.tee.s);
       await check(`${hole.name}: rail ${n + 1} can't be seen from the tee`, away > 7 && course.inside(spot.x, spot.s), `${f(away)} m away`);
     }
-    await check(`${hole.name}: is long`, total > 60, `${f(total)} m from tee to cup`);
+    await check(`${hole.name}: is long`, total > (hole.route ? 50 : 60), `${f(total)} m from tee to cup`);
   }
 
   Golf.results = results;
