@@ -74,7 +74,15 @@ Golf.createOnline = function (on) {
   };
 
   // The host's clock in milliseconds, shared by everyone in the room.
-  online.now = () => performance.now() + (session?.offset ?? 0);
+  // A better estimate is taken over bit by bit, or friends' balls would jerk.
+  online.now = function () {
+    const s = session, now = performance.now();
+    if (!s) return now;
+    const off = (s.goal ?? s.offset) - s.offset, step = (now - (s.turnedAt ?? now)) * 0.02;
+    s.offset += Math.abs(off) > 250 ? off : Math.max(-step, Math.min(step, off));
+    s.turnedAt = now;
+    return now + s.offset;
+  };
   // Seconds since this hole started. It drives the moving pieces.
   online.holeTime = () => Math.max(0, (online.now() - session.room.startedAt) / 1000);
 
@@ -234,9 +242,9 @@ Golf.createOnline = function (on) {
         broadcast(s, { t: 'players', players: s.players });
       }
       if (m.t === 'hit' && cleanPush(m.push)) {
-        if (m.to === s.id) return on.hit(guest.id, cleanPush(m.push));
+        if (m.to === s.id) return on.hit(guest.id, cleanPush(m.push), m.at);
         const other = [...s.guests].find((g) => g.id !== undefined && g.id === m.to);
-        if (other && other !== guest) send(other.conn, { t: 'hit', id: guest.id, serial: m.serial, push: m.push });
+        if (other && other !== guest) send(other.conn, { t: 'hit', id: guest.id, serial: m.serial, push: m.push, at: m.at });
       }
       if (m.t === 'ball' && cleanBall(m.ball)) {
         keepBall(s, guest.id, m.ball);
@@ -359,7 +367,7 @@ Golf.createOnline = function (on) {
       // The quickest of the last few replies gives the best estimate of the host's clock.
       const trip = s.heard - m.sent;
       s.pings = [...s.pings.slice(-7), { trip, offset: m.now + trip / 2 - s.heard }];
-      s.offset = s.pings.reduce((a, b) => b.trip < a.trip ? b : a).offset;
+      s.goal = s.pings.reduce((a, b) => b.trip < a.trip ? b : a).offset;
     }
     if (m.t === 'chat') showChat(s, m.id, m.text);
     if (m.t === 'players' && Array.isArray(m.players)) setPlayers(s, players());
@@ -373,7 +381,7 @@ Golf.createOnline = function (on) {
       on.players();
     }
     if (m.t === 'ball' && m.serial === s.room.serial && cleanBall(m.ball)) keepBall(s, m.id, m.ball);
-    if (m.t === 'hit' && m.serial === s.room.serial && cleanPush(m.push)) on.hit(m.id, cleanPush(m.push));
+    if (m.t === 'hit' && m.serial === s.room.serial && cleanPush(m.push)) on.hit(m.id, cleanPush(m.push), m.at);
   }
 
   // ---- This player's news
@@ -386,17 +394,19 @@ Golf.createOnline = function (on) {
     else send(s.conn, { t: 'me', serial: s.room.serial, me: cleanMe(mine) });
     on.players();
   };
-  online.sendBall = function (p, q, sunk) {
+  // at is the moment the ball was there.
+  online.sendBall = function (p, q, sunk, at) {
     const s = session;
-    const ball = [online.now(), p.x, p.y, p.z, q.x, q.y, q.z, q.w, sunk ? 1 : 0].map((v) => Math.round(v * 1e4) / 1e4);
+    s.toldAt = Math.max(at, (s.toldAt ?? -Infinity) + 1);
+    const ball = [s.toldAt, p.x, p.y, p.z, q.x, q.y, q.z, q.w, sunk ? 1 : 0].map((v) => Math.round(v * 1e4) / 1e4);
     const message = { t: 'ball', id: s.id, serial: s.room.serial, ball };
     if (s.isHost) broadcast(s, message);
     else send(s.conn, message);
   };
 
-  // This player's ball hit a friend's, and pushes it away.
+  // This player's ball hit a friend's, and pushes it away. at is when that happened.
   online.hit = function (id, push) {
-    const s = session, message = { t: 'hit', serial: s.room.serial, push: [push.x, push.y, push.z].map((v) => Math.round(v * 1e4) / 1e4) };
+    const s = session, message = { t: 'hit', serial: s.room.serial, at: Math.round(online.now()), push: [push.x, push.y, push.z].map((v) => Math.round(v * 1e4) / 1e4) };
     if (!s.isHost) return send(s.conn, { ...message, to: id });
     const guest = [...s.guests].find((g) => g.id === id);
     if (guest) send(guest.conn, { ...message, id: s.id });
@@ -406,19 +416,20 @@ Golf.createOnline = function (on) {
   function keepBall(s, id, ball) {
     const list = s.balls.get(id) || [];
     if (list.length && ball[0] <= list.at(-1)[0]) return;
+    // A ball at rest reports only once a second, so it was still there just before this.
+    const before = list.at(-1);
+    if (before && ball[0] - before[0] > 300) list.push([ball[0] - 50, ...before.slice(1)]);
     list.push(ball);
-    if (list.length > 40) list.shift();
+    while (list.length > 40) list.shift();
     s.balls.set(id, list);
   }
+  // The moment at which friends are drawn.
+  online.shownTime = () => online.now() - (session.conn?.relay || [...session.guests].some((g) => g.conn.relay) ? RELAY_DELAY : DELAY);
   // Where to draw a friend now: two reports to blend, and how far between them.
-  // Right after a hit there is no time to lose, so catchUp drops the delay, and it grows back.
-  const CATCH_UP = 700, hurried = new Map();
-  online.catchUp = (id) => hurried.set(id, performance.now());
   online.ballOf = function (id) {
     const list = session?.balls.get(id);
     if (!list) return null;
-    const late = session.conn?.relay || [...session.guests].some((g) => g.conn.relay) ? RELAY_DELAY : DELAY;
-    const time = online.now() - late * Math.min(1, (performance.now() - (hurried.get(id) ?? -1e9)) / CATCH_UP);
+    const time = online.shownTime();
     let i = list.findIndex((b) => b[0] > time);
     if (i < 0) i = list.length - 1;
     const b = list[i], a = list[Math.max(0, i - 1)];

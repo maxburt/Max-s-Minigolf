@@ -108,7 +108,10 @@ Golf.start = function (THREE, RAPIER) {
     $('hint').hidden = !course.hint;
     tabs.forEach((tab, i) => tab.setAttribute('aria-pressed', !custom && i === current));
     $('editButton').textContent = custom ? 'Back to editor (E)' : 'Level editor (E)';
-    Golf.debug = { sim, view, advance, loadHole, online, editor };
+    coming = [];
+    if (online.active) foresight.load();
+    else foresight.clear();
+    Golf.debug = { friendBall, sim, view, advance, loadHole, online, editor };
     restart();
   }
 
@@ -148,7 +151,11 @@ Golf.start = function (THREE, RAPIER) {
     sound.play(event.type, event.strength);
     if (event.type === 'out') toast(event.free ? 'Knocked off the course. No penalty.' : 'Off the course. One penalty stroke.');
     if (event.type === 'bumped' && event.rail) toast('Knocked off the rail!');
-    if (event.type === 'bump' && online.active) { online.hit(event.id, event.push); online.catchUp(event.id); }
+    if (event.type === 'bump' && online.active) {
+      online.hit(event.id, event.push);
+      foresight.hit(event.id, event.time, event.from, event.speed, 2 * (online.now() - online.shownTime()) / 1000);
+      shareBall();
+    }
     if (event.type === 'grindEnd' && event.fell) toast('Lost your balance!');
     else if (event.type === 'grindEnd' && event.distance > 2) toast(`Grind: ${event.distance.toFixed(1)} m`);
     if (event.type === 'sunk') showResult();
@@ -301,10 +308,10 @@ Golf.start = function (THREE, RAPIER) {
     online.setMe({ strokes: sim.strokes, done: sim.state === 'sunk', scores: scores() });
   }
   function shareBall() {
-    online.sendBall(sim.position, sim.body.rotation(), sim.state === 'sunk');
+    online.sendBall(sim.position, sim.body.rotation(), sim.state === 'sunk', frameAt - spare * 1000);
   }
   // Report the ball 20 times a second while it moves, and once a second at rest.
-  let sentAt = 0, sentState;
+  let sentAt = 0, sentState, frameAt = 0;
   setInterval(() => {
     if (!online.active) return;
     const now = performance.now();
@@ -314,18 +321,25 @@ Golf.start = function (THREE, RAPIER) {
     shareBall();
   }, 50);
 
-  // A friend's ball ran into this one.
-  function bumped(id, push) {
-    if (!online.active || !sim.knock(id, push)) return;
-    online.catchUp(id);
-    sentAt = performance.now();
-    shareBall();
+  // A friend's ball ran into this one. Friends are drawn a little in the past, so wait
+  // until their ball gets here on this screen too.
+  const foresight = Golf.createForesight(() => Golf.createSim(RAPIER, course, tuning));
+  let coming = [];
+  function bumped(id, push, at) {
+    if (online.active) coming.push({ id, push, at: Number.isFinite(at) ? Math.min(at, online.now()) : 0 });
   }
+  function takeBumps() {
+    const time = online.shownTime(), here = coming.filter((c) => c.at <= time);
+    if (!here.length) return;
+    coming = coming.filter((c) => c.at > time);
+    for (const { id, push } of here) if (sim.knock(id, push)) shareBall();
+  }
+  const friendBall = (id) => foresight.at(id, online.ballOf(id));
   // Friends' balls that this one can hit. Nobody is in the way before their first putt.
   function friendsAround() {
     if (!online.active || !sim.strokes) return [];
     return online.players.filter((p) => p.id !== online.id && p.strokes && !p.done).flatMap(({ id }) => {
-      const at = online.ballOf(id);
+      const at = friendBall(id);
       if (!at || at.sunk) return [];
       const { a, b, k, speed } = at;
       return [{ id, p: { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k }, v: speed }];
@@ -539,6 +553,7 @@ Golf.start = function (THREE, RAPIER) {
   let last = performance.now(), spare = 0;
   function advance(dt) {
     if (editing) return editor.draw(dt);
+    frameAt = online.now();
     if (online.active) {
       // Keep the moving pieces in step with everyone else's.
       const behind = online.holeTime() - spare - sim.time;
@@ -546,11 +561,12 @@ Golf.start = function (THREE, RAPIER) {
       else sim.time += behind * 0.05;
     }
     spare += dt;
+    if (online.active && coming.length) takeBumps();
     sim.others = friendsAround();
     while (spare >= sim.DT) { sim.step(); spare -= sim.DT; }
     sim.events.splice(0).forEach(handle);
     const k = spare / sim.DT, a = sim.previous, b = sim.position;
-    for (const p of online.players) if (p.id !== online.id) view.moveFriend(p.id, online.ballOf(p.id), dt);
+    for (const p of online.players) if (p.id !== online.id) view.moveFriend(p.id, friendBall(p.id), dt);
     view.grinding = sim.grinding;
     view.balance = sim.balance;
     sim.lean = touchLean || (held.has('d') || held.has('arrowright') ? 1 : 0) - (held.has('a') || held.has('arrowleft') ? 1 : 0);

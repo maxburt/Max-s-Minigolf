@@ -66,6 +66,7 @@ Everything saved becomes public when it is published.
 | `js/hats.js` | Hats |
 | `js/sound.js` | Sounds |
 | `js/online.js` | Rooms, and sharing balls and scores between players |
+| `js/foresee.js` | Shows a friend's ball rolling away from a hit before the news arrives |
 | `js/relay.js` | The way round for networks that block direct connections |
 | `js/levels.js` | Levels from the editor: checking, saving as data, turning into a hole |
 | `js/new-holes.js` | The last three holes, made of the level editor's pieces |

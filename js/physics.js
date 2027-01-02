@@ -193,6 +193,16 @@ Golf.createSim = function (RAPIER, course, tuning) {
     place(safe);
   };
 
+  // Starts a ball in the middle of a move.
+  sim.toss = function (p, v) {
+    safe = { ...p };
+    place(p);
+    sim.events.length = 0;
+    sim.strokes = 1;
+    sim.state = 'moving';
+    body.setLinvel(v, true);
+  };
+
   // Put the moving pieces where they belong at a given time.
   sim.setTime = function (time) {
     sim.time = time;
@@ -443,7 +453,9 @@ Golf.createSim = function (RAPIER, course, tuning) {
       }
       if (again) continue;
       Object.assign(pair, { at: sim.time, struck: true });
-      sim.events.push({ type: 'bump', id: o.id, push: { x: -n.x * share, y: -n.y * share, z: -n.z * share }, strength: Math.min(1, closing / 8) });
+      const push = { x: -n.x * share, y: -n.y * share, z: -n.z * share };
+      o.v = { x: o.v.x + push.x, y: o.v.y + push.y, z: o.v.z + push.z };
+      sim.events.push({ type: 'bump', id: o.id, push, strength: Math.min(1, closing / 8), time: sim.time, from: { ...o.p }, speed: { ...o.v } });
     }
   }
   // A friend's ball hit this one. Returns false if that doesn't count.
