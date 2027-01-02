@@ -230,6 +230,17 @@ Golf.runChecks = async function (THREE, RAPIER) {
     }
   }
   await check('Jumping under a low deck does not go through it', highest + R <= 0.8 - course.SLAB + 0.03, `top of the ball at ${f(highest + R)}, underside at ${f(0.8 - course.SLAB)}`);
+  // A ramp 1 m high, with an open end and a road below it.
+  load(Golf.levels.toHole(Golf.levels.settle({ ...Golf.levels.blank(), tee: [0, 0, 1], cup: [3, 38, 3], areas: [
+    box(1, -2, -2, 2, 5, [2]), box(2, -2, 5, 2, 8, [0, 2], 0, { from: 0, to: null, rise: 1 }), box(3, -4, 8, 4, 40, []),
+  ] })));
+  r = play(0, max, false);
+  const flew = r.top - R - 1;
+  sim.reset();
+  r = play(0, max * 0.6, false);
+  const launches = sim.events.filter((e) => e.type === 'launch').length;
+  await check('A fast ball launches off a ramp, and a soft putt stays on it', flew > 0.8 && !launches && r.s < 5, `${f(flew)} above the top, the soft one stopped at ${f(r.s)}`);
+
   // A short, steep bridge: the hidden edges at its ends must never touch the ball, so the
   // same putts have to roll the same without them.
   const steep = Golf.buildCourse(THREE, Golf.levels.toHole(Golf.levels.settle({ ...Golf.levels.blank(), tee: [0, 0, 1], cup: [1, 10, 2], areas: [

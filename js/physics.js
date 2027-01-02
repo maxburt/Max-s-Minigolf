@@ -9,6 +9,7 @@ Golf.DEFAULT_TUNING = {
   wallBounce: 0.75,  // speed kept after hitting a wall
   gravity: 18,       // higher than 9.81 because the ball is drawn oversized
   jump: 4.2,         // upward speed of a full jump
+  launch: 1.4,       // how much steeper than a ramp a fast ball leaves it
 };
 
 Golf.createSim = function (RAPIER, course, tuning) {
@@ -171,6 +172,7 @@ Golf.createSim = function (RAPIER, course, tuning) {
     sim.previous = { ...p };
     slowTime = movingTime = jumpWanted = railRest = 0;
     rising = airTime = null;
+    steep = 0;
     leaveRail();
     sim.grounded = true;
     sim.state = 'rest';
@@ -345,6 +347,49 @@ Golf.createSim = function (RAPIER, course, tuning) {
     }
   }
 
+  // ---- Ramps. They round off at the top, so a ball would leave them nearly flat. A fast
+  // one leaves at the steepest angle it climbed, and more. It only turns upward, so it
+  // gains no speed. steep is the slope it climbed in the last moments, and when.
+  const MEMORY = 0.4, STEEPEST = 70 * Math.PI / 180;
+  let steep = 0, steepAt = 0;
+  const fade = (v, from, to) => Math.min(1, Math.max(0, (v - from) / (to - from)));
+  // The ball's new velocity if it launches now, or null.
+  function launch(p, v, wasGrounded) {
+    const flat = Math.hypot(v.x, v.z);
+    if (airTime !== null || flat < 0.5) { steep = 0; return null; }
+    if (sim.grounded) {
+      const slope = -(normal.x * v.x + normal.z * v.z) / (normal.y * flat);
+      if (slope >= steep || sim.time - steepAt > MEMORY || sim.time < steepAt) { steep = Math.max(0, slope); steepAt = sim.time; return null; }
+      if (slope > steep * 0.6) return null; // not at the top yet
+    } else if (!wasGrounded || v.y <= 0 || !steep || sim.time - steepAt > MEMORY) return null;
+    const speed = Math.hypot(flat, v.y), now = Math.atan2(v.y, flat), ramp = Math.atan(steep);
+    // Soft putts and gentle slopes keep the ball on the turf.
+    const strength = fade(speed * Math.sin(ramp), 1.5, 3.5) * fade(steep, 0.2, 0.35);
+    const most = (Math.min(STEEPEST, ramp * tuning.launch) - now) * strength;
+    if (most <= 0) return null;
+    // Halfway up, a steep launch could come down before the top. Take the steepest that gets there.
+    for (let k = 1; k > 0.1; k -= 0.2) {
+      const angle = now + most * k, along = Math.cos(angle) * speed, up = Math.sin(angle) * speed, x = v.x / flat * along, z = v.z / flat * along;
+      if (!clears(p, x, up, z)) continue;
+      steep = 0;
+      return { x, y: up, z };
+    }
+    return null;
+  }
+  function clears(p, x, up, z) {
+    let last = p.y - R;
+    for (let t = 0.02; t < 1; t += 0.02) {
+      const at = { x: p.x + x * t, y: p.y + up * t - tuning.gravity * t * t / 2, z: p.z + z * t };
+      const under = course.floorAt(at.x, -at.z, at.y + 1);
+      if (!under) return true;
+      const ground = under.height(at.x, -at.z);
+      if (at.y - R < ground - 0.03) return false;
+      if (ground - last < steep * 0.3 * Math.hypot(x, z) * 0.02) return true;
+      last = ground;
+    }
+    return true;
+  }
+
   function outOfBounds() {
     sim.strokes++;
     place(safe);
@@ -406,7 +451,7 @@ Golf.createSim = function (RAPIER, course, tuning) {
 
     const s = -p.z;
     const gap = (p.y - floor.height(p.x, s)) * normal.y - R;
-    const grounded = sim.grounded = onTurf && gap < 0.02;
+    const wasGrounded = sim.grounded, grounded = sim.grounded = onTurf && gap < 0.02;
     if (grounded && airTime !== null) {
       const flat = Math.hypot(v.x, v.z), keep = Math.max(0, 1 - tuning.rollDrag * LANDING_DRAG * airTime / (flat || 1));
       v = { x: v.x * keep, y: v.y, z: v.z * keep };
@@ -430,6 +475,12 @@ Golf.createSim = function (RAPIER, course, tuning) {
         z: (n.x * nv.y - n.y * nv.x) / R,
       }, true);
     } else if (airTime !== null) airTime += DT;
+    const off = launch(p, body.linvel(), wasGrounded);
+    if (off) {
+      body.setLinvel(off, true);
+      sim.grounded = false;
+      sim.events.push({ type: 'launch' });
+    }
 
     if (p.y < cup.y - R && p.y > cup.y - 1 && cupCollider.isEnabled() && Math.hypot(p.x - cup.x, s - cup.s) < cup.radius) {
       sim.state = 'sunk';

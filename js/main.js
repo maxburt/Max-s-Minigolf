@@ -490,6 +490,7 @@ Golf.start = function (THREE, RAPIER) {
   const sliders = [
     ['maxSpeed', 'Full power', 6, 20, 0.5], ['rollDrag', 'Turf drag', 0.5, 4, 0.1],
     ['wallBounce', 'Wall bounce', 0.3, 1, 0.05], ['gravity', 'Gravity', 6, 30, 1], ['jump', 'Jump', 2, 8, 0.2],
+    ['launch', 'Ramp launch', 1, 2, 0.1],
   ].map(([key, label, min, max, step]) => {
     const row = document.createElement('label');
     row.innerHTML = `<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}"><output></output>`;
