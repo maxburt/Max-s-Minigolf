@@ -342,6 +342,7 @@ Golf.createSim = function (RAPIER, course, tuning) {
     body.setTranslation(sim.position, true);
     body.setLinvel({ x: dir.x * grind.speed, y: dir.y * grind.speed, z: dir.z * grind.speed }, true);
     body.setAngvel(zero, true);
+    if (sim.others.length) hitOthers();
     if (grind.u <= 0 || grind.u >= rail.length) return endGrind(0.25);
     const stalled = Math.abs(grind.speed) < 0.05 && Math.abs(slope) < 0.05;
     if (Math.abs(sim.balance) >= 1 || stalled || movingTime > 30) {
@@ -426,12 +427,20 @@ Golf.createSim = function (RAPIER, course, tuning) {
       if (closing < 0.02) continue;
       const since = sim.time - pair.at, again = since >= 0 && since < AGAIN;
       if (!again && Math.hypot(v.x, v.y, v.z) < Math.hypot(o.v.x, o.v.y, o.v.z)) continue; // theirs to work out
+      if (again && grind) continue; // the friend is already off the rail
       // Until news of the friend's ball rolling away arrives, it is just something in the way.
       const share = again ? closing : (1 + BALL_BOUNCE) / 2 * closing;
       const at = { x: sim.previous.x + (p.x - sim.previous.x) * t, y: sim.previous.y + (p.y - sim.previous.y) * t, z: sim.previous.z + (p.z - sim.previous.z) * t };
-      body.setTranslation(at, true);
-      body.setLinvel({ x: v.x + n.x * share, y: v.y + n.y * share, z: v.z + n.z * share }, true);
-      sim.position = at;
+      if (grind) {
+        // The one who hits stays on the rail, with the speed it has left and a wobble.
+        const { dir } = railAt(grind.rail, grind.u);
+        grind.speed += (n.x * dir.x + n.y * dir.y + n.z * dir.z) * share;
+        sim.balanceSpeed += (sim.balance < 0 ? -1 : 1) * Math.min(1, closing / 6);
+      } else {
+        body.setTranslation(at, true);
+        body.setLinvel({ x: v.x + n.x * share, y: v.y + n.y * share, z: v.z + n.z * share }, true);
+        sim.position = at;
+      }
       if (again) continue;
       Object.assign(pair, { at: sim.time, struck: true });
       sim.events.push({ type: 'bump', id: o.id, push: { x: -n.x * share, y: -n.y * share, z: -n.z * share }, strength: Math.min(1, closing / 8) });
@@ -444,13 +453,21 @@ Golf.createSim = function (RAPIER, course, tuning) {
     if (pair.struck && since >= 0 && since < AGAIN) return false; // both saw the same hit
     Object.assign(pair, { apart: true, at: sim.time, struck: false });
     if (sim.state === 'rest') { safe = { ...sim.position }; movingTime = 0; }
-    if (grind) endGrind(0.4);
-    const v = body.linvel();
+    const v = { ...body.linvel() }, rail = !!grind;
+    if (grind) {
+      // Off it goes, to the side it was leaning or was pushed to.
+      const { dir } = railAt(grind.rail, grind.u), flat = Math.hypot(dir.x, dir.z), way = Math.sign(grind.speed) || 1;
+      const right = { x: -dir.z / flat * way, z: dir.x / flat * way }, pushed = push.x * right.x + push.z * right.z;
+      const side = Math.abs(pushed) > 1.3 ? 0 : (Math.abs(pushed) > 0.2 ? pushed : sim.balance) < 0 ? -1.3 : 1.3;
+      v.x += right.x * side;
+      v.z += right.z * side;
+      endGrind(0.4);
+    }
     body.setLinvel({ x: v.x + push.x, y: sim.grounded ? Math.max(v.y, v.y + push.y) : v.y + push.y, z: v.z + push.z }, true);
     slowTime = 0;
     knocked = true;
     sim.state = 'moving';
-    sim.events.push({ type: 'bumped', id, strength: Math.min(1, Math.hypot(push.x, push.y, push.z) / 8) });
+    sim.events.push({ type: 'bumped', id, rail, strength: Math.min(1, Math.hypot(push.x, push.y, push.z) / 8) });
     return true;
   };
 

@@ -147,6 +147,7 @@ Golf.start = function (THREE, RAPIER) {
   function handle(event) {
     sound.play(event.type, event.strength);
     if (event.type === 'out') toast(event.free ? 'Knocked off the course. No penalty.' : 'Off the course. One penalty stroke.');
+    if (event.type === 'bumped' && event.rail) toast('Knocked off the rail!');
     if (event.type === 'bump' && online.active) { online.hit(event.id, event.push); online.catchUp(event.id); }
     if (event.type === 'grindEnd' && event.fell) toast('Lost your balance!');
     else if (event.type === 'grindEnd' && event.distance > 2) toast(`Grind: ${event.distance.toFixed(1)} m`);

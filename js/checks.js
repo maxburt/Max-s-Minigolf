@@ -269,6 +269,39 @@ Golf.runChecks = async function (THREE, RAPIER) {
   await check('Balls hit each other only when they touch', !miss.hits.length && !miss.went[1][1] && both.hits.length === 1 && fast.hits.length > 0, `${miss.hits.length}, ${both.hits.length} and ${fast.hits.length} hits`);
   await check('Balls that start on the same spot roll free', !same.hits.length && same.went[0][1] > 5 && !same.went[1][1], `rolled ${f(same.went[0][1])}`);
 
+  // Two balls on one long rail. Returns whether each is knocked off, and who did it.
+  load(Golf.levels.toHole(Golf.levels.settle({ ...Golf.levels.blank(), tee: [0, -2, 1], cup: [4, 28, 1], areas: [box(1, -6, -3, 6, 30, [])], rails: [[[0, 2, 0.32], [0, 9, 0.34], [0, 16, 0.34], [0, 24, 0.32]]] })));
+  const riders = [0, 1].map(() => Golf.createSim(RAPIER, course, { ...Golf.DEFAULT_TUNING }));
+  // Each rider is [s, way, speed]: where it gets on, which way it goes and how fast.
+  const railHit = (...starts) => {
+    riders.forEach((one, i) => {
+      const [s, way, speed] = starts[i];
+      one.reset();
+      one.placeAt(0, s);
+      one.putt(0, -way, speed / max);
+      one.jump();
+    });
+    const off = [false, false], by = [], rode = [false, false];
+    for (let i = 0; i < 900; i++) {
+      riders.forEach((one, me) => {
+        const other = riders[1 - me], tip = one.balance + one.balanceSpeed * 0.4;
+        one.lean = one.grinding && Math.abs(tip) > 0.05 ? -Math.sign(tip) : 0;
+        one.others = [{ id: 1 - me, p: { ...other.position }, v: { ...other.body.linvel() } }];
+        one.step();
+        rode[me] ||= one.grinding;
+        for (const e of one.events.splice(0)) {
+          if (e.type === 'bump') { by.push(me); other.knock(me, e.push); }
+        }
+        for (const e of other.events) if (e.type === 'bumped' && e.rail) off[1 - me] = true;
+      });
+    }
+    return { off, by, rode, x: riders.map((one) => one.position.x), ends: riders.map((one) => one.state) };
+  };
+  const behind = railHit([1, 1, 11], [5, 1, 5]), headOn = railHit([1, 1, 9], [22, -1, 7]);
+  riders.forEach((one) => one.free());
+  const fine = (r) => r.rode.every(Boolean) && r.by[0] === 0 && r.off[1] && r.ends.join() === 'rest,rest';
+  await check('A ball on a rail knocks another one off it, from behind and head-on', fine(behind) && fine(headOn), `hits by ${behind.by} and ${headOn.by}, ended ${f(behind.x[1])} and ${f(headOn.x[1])} to the side`);
+
   // A short, steep bridge: the hidden edges at its ends must never touch the ball, so the
   // same putts have to roll the same without them.
   const steep = Golf.buildCourse(THREE, Golf.levels.toHole(Golf.levels.settle({ ...Golf.levels.blank(), tee: [0, 0, 1], cup: [1, 10, 2], areas: [
