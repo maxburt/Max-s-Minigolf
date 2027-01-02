@@ -56,6 +56,8 @@ Golf.createSound = function (muted) {
       puff(500, 0.03 + 0.06 * strength, 0.05);
       tone(130, 95, 0.03 + 0.06 * strength, 0.08);
     },
+    bump(strength) { puff(1800, 0.05 + 0.08 * strength, 0.03); tone(620, 480, 0.04 + 0.08 * strength, 0.07); },
+    bumped(strength) { sounds.bump(strength); },
     jump() { tone(200, 320, 0.045, 0.13, 0, 0.02); },
     grind() { puff(1400, 0.035, 0.12); tone(260, 235, 0.03, 0.16, 0, 0.015); },
     sunk() { tone(150, 90, 0.1, 0.12); tone(330, 328, 0.05, 0.5, 0.16, 0.03); tone(440, 438, 0.04, 0.7, 0.3, 0.03); },

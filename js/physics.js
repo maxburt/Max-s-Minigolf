@@ -101,7 +101,9 @@ Golf.createSim = function (RAPIER, course, tuning) {
     position: { ...zero },
     previous: { ...zero },
     events: [],
+    others: [],
   };
+  let knocked = false;
   let safe, slowTime = 0, movingTime = 0, jumpWanted = 0, jumpRest = 0;
   // Letting go early cuts a jump short. rising is the time since it began, or null.
   const SHORTEST_JUMP = 0.03, CUT_SPEED = 0.6;
@@ -173,6 +175,8 @@ Golf.createSim = function (RAPIER, course, tuning) {
     slowTime = movingTime = jumpWanted = railRest = 0;
     rising = airTime = null;
     steep = 0;
+    knocked = false;
+    met.clear();
     leaveRail();
     sim.grounded = true;
     sim.state = 'rest';
@@ -213,6 +217,7 @@ Golf.createSim = function (RAPIER, course, tuning) {
     safe = { ...sim.position };
     body.setLinvel({ x: dirX * speed, y: 0, z: dirZ * speed }, true);
     sim.strokes++;
+    knocked = false;
     sim.state = 'moving';
     slowTime = movingTime = 0;
     sim.events.push({ type: 'putt', strength: power });
@@ -390,10 +395,71 @@ Golf.createSim = function (RAPIER, course, tuning) {
     return true;
   }
 
+  // ---- Friends' balls. Every player moves only their own ball, so the faster ball of a pair
+  // works out the hit and the other one gets its share of it through knock().
+  // others: [{ id, p, v }], where the friends' balls are and how fast they go.
+  const BALL_BOUNCE = 0.9, AGAIN = 0.6;
+  // For each friend: whether the balls have been apart, because balls that start on the
+  // same spot must roll free first, and when they last hit.
+  const met = new Map();
+  const meeting = (id) => { if (!met.has(id)) met.set(id, { apart: false, at: -9, struck: false }); return met.get(id); };
+  function hitOthers() {
+    for (const o of sim.others) {
+      const was = { ...o.p }, p = body.translation(), v = body.linvel(), pair = meeting(o.id);
+      for (const axis of ['x', 'y', 'z']) o.p[axis] += o.v[axis] * DT;
+      const a = { x: sim.previous.x - was.x, y: sim.previous.y - was.y, z: sim.previous.z - was.z };
+      const b = { x: p.x - o.p.x, y: p.y - o.p.y, z: p.z - o.p.z };
+      const from = Math.hypot(a.x, a.y, a.z), to = Math.hypot(b.x, b.y, b.z);
+      if (from < R) pair.apart = false;
+      if (!pair.apart) { pair.apart = to > 2 * R + 0.03; continue; }
+      // The moment in this step when they touch.
+      const d = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z };
+      const A = d.x ** 2 + d.y ** 2 + d.z ** 2, B = a.x * d.x + a.y * d.y + a.z * d.z, C = from ** 2 - 4 * R * R, root = B * B - A * C;
+      if (B >= 0 || root < 0) continue;
+      const t = C <= 0 ? 0 : (-B - Math.sqrt(root)) / A;
+      if (t > 1) continue;
+      let n = { x: a.x + d.x * t, y: a.y + d.y * t, z: a.z + d.z * t };
+      if (Math.abs(n.y) < 0.05) n.y = 0; // side by side on the turf
+      const size = Math.hypot(n.x, n.y, n.z);
+      n = { x: n.x / size, y: n.y / size, z: n.z / size };
+      const closing = -((v.x - o.v.x) * n.x + (v.y - o.v.y) * n.y + (v.z - o.v.z) * n.z);
+      if (closing < 0.02) continue;
+      const since = sim.time - pair.at, again = since >= 0 && since < AGAIN;
+      if (!again && Math.hypot(v.x, v.y, v.z) < Math.hypot(o.v.x, o.v.y, o.v.z)) continue; // theirs to work out
+      // Until news of the friend's ball rolling away arrives, it is just something in the way.
+      const share = again ? closing : (1 + BALL_BOUNCE) / 2 * closing;
+      const at = { x: sim.previous.x + (p.x - sim.previous.x) * t, y: sim.previous.y + (p.y - sim.previous.y) * t, z: sim.previous.z + (p.z - sim.previous.z) * t };
+      body.setTranslation(at, true);
+      body.setLinvel({ x: v.x + n.x * share, y: v.y + n.y * share, z: v.z + n.z * share }, true);
+      sim.position = at;
+      if (again) continue;
+      Object.assign(pair, { at: sim.time, struck: true });
+      sim.events.push({ type: 'bump', id: o.id, push: { x: -n.x * share, y: -n.y * share, z: -n.z * share }, strength: Math.min(1, closing / 8) });
+    }
+  }
+  // A friend's ball hit this one. Returns false if that doesn't count.
+  sim.knock = function (id, push) {
+    const pair = meeting(id), since = sim.time - pair.at;
+    if (sim.state === 'sunk' || !sim.strokes) return false;
+    if (pair.struck && since >= 0 && since < AGAIN) return false; // both saw the same hit
+    Object.assign(pair, { apart: true, at: sim.time, struck: false });
+    if (sim.state === 'rest') { safe = { ...sim.position }; movingTime = 0; }
+    if (grind) endGrind(0.4);
+    const v = body.linvel();
+    body.setLinvel({ x: v.x + push.x, y: sim.grounded ? Math.max(v.y, v.y + push.y) : v.y + push.y, z: v.z + push.z }, true);
+    slowTime = 0;
+    knocked = true;
+    sim.state = 'moving';
+    sim.events.push({ type: 'bumped', id, strength: Math.min(1, Math.hypot(push.x, push.y, push.z) / 8) });
+    return true;
+  };
+
+  // Being knocked off the course by a friend costs nothing.
   function outOfBounds() {
-    sim.strokes++;
+    const free = knocked;
+    if (!free) sim.strokes++;
     place(safe);
-    sim.events.push({ type: 'out' });
+    sim.events.push({ type: 'out', free });
   }
 
   sim.step = function () {
@@ -448,6 +514,11 @@ Golf.createSim = function (RAPIER, course, tuning) {
     const knock = Math.hypot(v.x - before.x, v.z - before.z);
     if (knock > 0.8) sim.events.push({ type: 'knock', strength: Math.min(1, knock / 14) });
     if (sim.state === 'sunk') return;
+    if (sim.others.length) {
+      hitOthers();
+      p = body.translation();
+      v = body.linvel();
+    }
 
     const s = -p.z;
     const gap = (p.y - floor.height(p.x, s)) * normal.y - R;

@@ -18,7 +18,7 @@ To play from these files, double-click `index.html`. It needs an internet connec
 2. Press F, choose **Start a game**, and tell them the room code.
 3. They press F, type the code and choose **Join**.
 
-Press **Enter** to chat. Up to 8 people play the same hole at once, and balls pass through each other. The host picks the hole, and everyone uses the host's ball-feel sliders. The room closes when the host leaves.
+Press **Enter** to chat. Up to 8 people play the same hole at once, and balls bump into each other. A ball can only be hit after its first putt, and being knocked off the course costs no stroke. The host picks the hole, and everyone uses the host's ball-feel sliders. The room closes when the host leaves.
 
 Different versions can't play together, so everyone should reload the page after an update.
 

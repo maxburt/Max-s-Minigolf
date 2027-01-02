@@ -21,7 +21,7 @@ Golf.start = function (THREE, RAPIER) {
   const online = Golf.createOnline({
     start: onlineStart, end: onlineEnd, hole: onlineHole, players: showPlayers,
     joined: (name) => toast(`${name} joined`), left: (name) => toast(`${name} left`),
-    chat: showChat, detour: () => { $('friendsStatus').textContent = 'Still connecting. Trying another way in…'; },
+    chat: showChat, hit: bumped, detour: () => { $('friendsStatus').textContent = 'Still connecting. Trying another way in…'; },
   });
 
   // ---- Score
@@ -146,7 +146,8 @@ Golf.start = function (THREE, RAPIER) {
 
   function handle(event) {
     sound.play(event.type, event.strength);
-    if (event.type === 'out') toast('Off the course. One penalty stroke.');
+    if (event.type === 'out') toast(event.free ? 'Knocked off the course. No penalty.' : 'Off the course. One penalty stroke.');
+    if (event.type === 'bump' && online.active) { online.hit(event.id, event.push); online.catchUp(event.id); }
     if (event.type === 'grindEnd' && event.fell) toast('Lost your balance!');
     else if (event.type === 'grindEnd' && event.distance > 2) toast(`Grind: ${event.distance.toFixed(1)} m`);
     if (event.type === 'sunk') showResult();
@@ -311,6 +312,24 @@ Golf.start = function (THREE, RAPIER) {
     sentState = sim.state;
     shareBall();
   }, 50);
+
+  // A friend's ball ran into this one.
+  function bumped(id, push) {
+    if (!online.active || !sim.knock(id, push)) return;
+    online.catchUp(id);
+    sentAt = performance.now();
+    shareBall();
+  }
+  // Friends' balls that this one can hit. Nobody is in the way before their first putt.
+  function friendsAround() {
+    if (!online.active || !sim.strokes) return [];
+    return online.players.filter((p) => p.id !== online.id && p.strokes && !p.done).flatMap(({ id }) => {
+      const at = online.ballOf(id);
+      if (!at || at.sunk) return [];
+      const { a, b, k, speed } = at;
+      return [{ id, p: { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k }, v: speed }];
+    });
+  }
 
   function showPlayers() {
     const total = (p) => p.scores.reduce((a, b) => a + (b ?? 0), 0);
@@ -526,6 +545,7 @@ Golf.start = function (THREE, RAPIER) {
       else sim.time += behind * 0.05;
     }
     spare += dt;
+    sim.others = friendsAround();
     while (spare >= sim.DT) { sim.step(); spare -= sim.DT; }
     sim.events.splice(0).forEach(handle);
     const k = spare / sim.DT, a = sim.previous, b = sim.position;

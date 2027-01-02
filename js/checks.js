@@ -40,6 +40,7 @@ Golf.runChecks = async function (THREE, RAPIER) {
   function jumpAtRails() {
     if (!sim.grounded) return;
     const v = sim.body.linvel(), p = sim.position, x = p.x + v.x * 0.35, z = p.z + v.z * 0.35;
+    if (Math.hypot(v.x, v.z) < 0.5) return; // too slow to get on, and it would hop there forever
     if (course.rails.some((rail) => rail.line.some((q) => Math.hypot(q.x - x, q.z - z) < 0.2 && Math.abs(q.y - p.y) < 0.35))) sim.jump();
   }
   // Play one putt from where the ball is, until it stops.
@@ -241,6 +242,33 @@ Golf.runChecks = async function (THREE, RAPIER) {
   const launches = sim.events.filter((e) => e.type === 'launch').length;
   await check('A fast ball launches off a ramp, and a soft putt stays on it', flew > 0.8 && !launches && r.s < 5, `${f(flew)} above the top, the soft one stopped at ${f(r.s)}`);
 
+  // Two players on the same green, each with their own simulation, as they play online.
+  load(Golf.levels.toHole(Golf.levels.settle({ ...Golf.levels.blank(), tee: [0, 0, 1], cup: [4, 18, 1], areas: [box(1, -6, -3, 6, 20, [])] })));
+  const two = [0, 1].map(() => Golf.createSim(RAPIER, course, { ...Golf.DEFAULT_TUNING }));
+  // Puts the second ball at [x, s], putts the first one at it, and returns how both went.
+  const meet = (x, s, speed, second = null, apart = true) => {
+    two.forEach((one) => { one.reset(); one.strokes = 1; });
+    if (apart) two[1].placeAt(x, s);
+    two[0].putt(0, -1, speed / max);
+    if (second) two[1].putt(...second);
+    const hits = [], from = two.map((one) => ({ ...one.position }));
+    for (let i = 0; i < 1500; i++) {
+      two.forEach((one, me) => {
+        const other = two[1 - me];
+        one.others = [{ id: 1 - me, p: { ...other.position }, v: { ...other.body.linvel() } }];
+        one.step();
+        for (const e of one.events.splice(0)) if (e.type === 'bump') { hits.push(Math.hypot(e.push.x, e.push.z)); other.knock(me, e.push); }
+      });
+    }
+    return { hits, went: two.map((one, i) => [one.position.x - from[i].x, from[i].z - one.position.z]), strokes: two.map((one) => one.strokes), ends: two.map((one) => one.state) };
+  };
+  const full = meet(0, 4, 6), side = meet(0.12, 4, 6), miss = meet(0.3, 4, 6), same = meet(0, 0, 6, null, false), both = meet(0, 8, 5, [0, 1, 4 / max]), fast = meet(0, 9, max);
+  two.forEach((one) => one.free());
+  await check('A ball that is hit straight on rolls away, and the other nearly stops', full.hits.length === 1 && full.went[1][1] > 2 && full.went[0][1] < 4.2 && full.strokes.join() === '2,1' && full.ends.join() === 'rest,rest', `they rolled ${f(full.went[0][1])} and ${f(full.went[1][1])}`);
+  await check('A ball that is hit on its side goes off at an angle', side.hits.length === 1 && side.went[1][0] > 0.5 && side.went[0][0] < -0.2, `${f(side.went[1][0])} and ${f(side.went[0][0])} to the side`);
+  await check('Balls hit each other only when they touch', !miss.hits.length && !miss.went[1][1] && both.hits.length === 1 && fast.hits.length > 0, `${miss.hits.length}, ${both.hits.length} and ${fast.hits.length} hits`);
+  await check('Balls that start on the same spot roll free', !same.hits.length && same.went[0][1] > 5 && !same.went[1][1], `rolled ${f(same.went[0][1])}`);
+
   // A short, steep bridge: the hidden edges at its ends must never touch the ball, so the
   // same putts have to roll the same without them.
   const steep = Golf.buildCourse(THREE, Golf.levels.toHole(Golf.levels.settle({ ...Golf.levels.blank(), tee: [0, 0, 1], cup: [1, 10, 2], areas: [
@@ -347,6 +375,7 @@ Golf.runChecks = async function (THREE, RAPIER) {
   const only = new URLSearchParams(location.search).get('holes')?.split(',').map(Number);
   for (const [i, hole] of Golf.HOLES.entries()) {
     if (only && !only.includes(i + 1)) continue;
+    seed = 7 + i; // the same putts whichever holes are checked
     load(hole);
     let out = 0, longest = 0, slowest = "", lost = 0;
     const SHOTS = 100, gaps = hole.drops;

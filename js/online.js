@@ -46,6 +46,7 @@ Golf.createOnline = function (on) {
     };
   }
   const cleanBall = (b) => Array.isArray(b) && b.length === 9 && b.every(Number.isFinite) ? b : null;
+  const cleanPush = (p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite) && Math.hypot(...p) < 60 ? { x: p[0], y: p[1], z: p[2] } : null;
   const cleanChat = (text) => typeof text === 'string' ? text.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
   function cleanRoom(r) {
     if (!whole(r?.hole, Golf.HOLES.length - 1) || !whole(r.serial, 1e6) || !whole(r.round, 1e6) || !Number.isFinite(r.startedAt)) return null;
@@ -232,6 +233,11 @@ Golf.createOnline = function (on) {
         setPlayers(s, s.players.map((p) => p.id === guest.id ? { ...p, ...cleanMe(m.me) } : p));
         broadcast(s, { t: 'players', players: s.players });
       }
+      if (m.t === 'hit' && cleanPush(m.push)) {
+        if (m.to === s.id) return on.hit(guest.id, cleanPush(m.push));
+        const other = [...s.guests].find((g) => g.id !== undefined && g.id === m.to);
+        if (other && other !== guest) send(other.conn, { t: 'hit', id: guest.id, serial: m.serial, push: m.push });
+      }
       if (m.t === 'ball' && cleanBall(m.ball)) {
         keepBall(s, guest.id, m.ball);
         broadcast(s, { t: 'ball', id: guest.id, serial: m.serial, ball: m.ball }, guest);
@@ -367,6 +373,7 @@ Golf.createOnline = function (on) {
       on.players();
     }
     if (m.t === 'ball' && m.serial === s.room.serial && cleanBall(m.ball)) keepBall(s, m.id, m.ball);
+    if (m.t === 'hit' && m.serial === s.room.serial && cleanPush(m.push)) on.hit(m.id, cleanPush(m.push));
   }
 
   // ---- This player's news
@@ -387,6 +394,14 @@ Golf.createOnline = function (on) {
     else send(s.conn, message);
   };
 
+  // This player's ball hit a friend's, and pushes it away.
+  online.hit = function (id, push) {
+    const s = session, message = { t: 'hit', serial: s.room.serial, push: [push.x, push.y, push.z].map((v) => Math.round(v * 1e4) / 1e4) };
+    if (!s.isHost) return send(s.conn, { ...message, to: id });
+    const guest = [...s.guests].find((g) => g.id === id);
+    if (guest) send(guest.conn, { ...message, id: s.id });
+  };
+
   // ---- Friends' balls
   function keepBall(s, id, ball) {
     const list = s.balls.get(id) || [];
@@ -396,17 +411,24 @@ Golf.createOnline = function (on) {
     s.balls.set(id, list);
   }
   // Where to draw a friend now: two reports to blend, and how far between them.
+  // Right after a hit there is no time to lose, so catchUp drops the delay, and it grows back.
+  const CATCH_UP = 700, hurried = new Map();
+  online.catchUp = (id) => hurried.set(id, performance.now());
   online.ballOf = function (id) {
     const list = session?.balls.get(id);
     if (!list) return null;
-    const time = online.now() - (session.conn?.relay || [...session.guests].some((g) => g.conn.relay) ? RELAY_DELAY : DELAY);
+    const late = session.conn?.relay || [...session.guests].some((g) => g.conn.relay) ? RELAY_DELAY : DELAY;
+    const time = online.now() - late * Math.min(1, (performance.now() - (hurried.get(id) ?? -1e9)) / CATCH_UP);
     let i = list.findIndex((b) => b[0] > time);
     if (i < 0) i = list.length - 1;
     const b = list[i], a = list[Math.max(0, i - 1)];
     const apart = Math.hypot(b[1] - a[1], b[2] - a[2], b[3] - a[3]);
     const k = b === a || apart > 2.5 ? 1 : Math.min(1, Math.max(0, (time - a[0]) / (b[0] - a[0])));
     const point = (v) => ({ x: v[1], y: v[2], z: v[3] }), turn = (v) => ({ x: v[4], y: v[5], z: v[6], w: v[7] });
-    return { a: point(a), b: point(b), qa: turn(a), qb: turn(b), k, sunk: b[8] === 1 && k === 1 };
+    // How fast it goes, unless it jumped there or the news is old.
+    const per = b === a || apart > 2.5 || time - b[0] > 200 ? 0 : 1000 / (b[0] - a[0]);
+    const speed = { x: (b[1] - a[1]) * per, y: (b[2] - a[2]) * per, z: (b[3] - a[3]) * per };
+    return { a: point(a), b: point(b), qa: turn(a), qb: turn(b), k, speed, sunk: b[8] === 1 && k === 1 };
   };
 
   return online;

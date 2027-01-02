@@ -402,8 +402,8 @@ Golf.createView = function (THREE, canvas) {
     f.ball.mesh.quaternion.slerpQuaternions(turnA.copy(at.qa), turnB.copy(at.qb), at.k);
     f.ball.wearHat(dt);
     // See-through when it would cover your own ball, as on the tee.
-    const near = p.distanceTo(ball.position) < 0.4;
-    f.ball.setOpacity(near ? 0.3 : 1);
+    const apart = p.distanceTo(ball.position), near = apart < 0.4;
+    f.ball.setOpacity(apart < Golf.BALL_RADIUS * 1.7 ? 0.3 : 1);
     f.tag.position.set(p.x, p.y + 0.42, p.z);
     f.tag.visible = !near;
   }
