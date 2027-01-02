@@ -33,7 +33,7 @@ Golf.createSim = function (RAPIER, course, tuning) {
   for (const e of course.edges) {
     // A lip sits inside an open edge, just under the turf, and is the face a
     // ball hits if it falls short. A wall sits outside its edge.
-    const top = e.open ? e.low - 0.05 : e.high + e.wall;
+    const top = e.open ? e.under - 0.05 : e.high + e.wall;
     const bottom = e.bottom, mid = (e.from + e.to) / 2, t = course.WALL_THICKNESS / 2, side = e.open ? -t : t;
     const collider = world.createCollider(
       RAPIER.ColliderDesc.cuboid((e.to - e.from) / 2, (top - bottom) / 2, t)

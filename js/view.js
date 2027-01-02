@@ -145,14 +145,15 @@ Golf.createView = function (THREE, canvas) {
 
     // Walls follow the ground, so one beside a slope is a strip of short pieces.
     // The strip is one shape, because hundreds of small ones are slow to draw.
-    // Each piece is { from, to, bottom, top }, with the heights at its two ends.
+    // Each piece is { from, to, bottom, top }, with the heights at its two ends. topIn is for
+    // a top that is not level across, and slant makes the outside longer at the two ends.
     const box = new THREE.BoxGeometry(1, 1, 1).toNonIndexed().attributes.position;
     const strip = (pieces, width) => {
       const at = new Float32Array(pieces.length * box.count * 3), g = new THREE.BufferGeometry();
-      pieces.forEach(({ from, to, bottom, top }, n) => {
+      pieces.forEach(({ from, to, bottom, top, topIn = top, slant = [0, 0] }, n) => {
         for (let i = 0; i < box.count; i++) {
-          const end = box.getX(i) > 0 ? 1 : 0;
-          at.set([end ? to : from, (box.getY(i) > 0 ? top : bottom)[end], box.getZ(i) * width], (n * box.count + i) * 3);
+          const end = box.getX(i) > 0 ? 1 : 0, outside = box.getZ(i) > 0, longer = outside ? slant[end] : 0;
+          at.set([end ? to + longer : from - longer, (box.getY(i) > 0 ? outside ? top : topIn : bottom)[end], box.getZ(i) * width], (n * box.count + i) * 3);
         }
       });
       g.setAttribute('position', new THREE.BufferAttribute(at, 3));
@@ -177,15 +178,18 @@ Golf.createView = function (THREE, canvas) {
       const sides = [], caps = [];
       for (let i = 1; i < e.cuts.length; i++) {
         const from = e.cuts[i - 1], to = e.cuts[i];
-        const top = [from, to].map((d) => e.ground(d) + (e.open ? -0.01 : e.wall));
+        const slant = [i === 1 ? e.slant[0] : 0, i === e.cuts.length - 1 ? e.slant[1] : 0];
+        const sunk = e.joined ? 0.06 : 0.01; // the turf bends a little between the two sides of a lip
+        const top = [from, to].map((d) => e.ground(d) + (e.open ? -sunk : e.wall));
+        const topIn = e.open && course.layered ? [from, to].map((d) => e.inner(d) - sunk) : top;
         const under = top.map((h) => h - 0.06);
         const bottom = [from, to].map((d) => e.raised ? e.ground(d) - course.SLAB : -0.55);
-        sides.push({ from, to, bottom, top: under });
-        caps.push({ from, to, bottom: under, top });
+        sides.push({ from, to, bottom, top: under, topIn: topIn.map((h) => h - 0.06), slant });
+        caps.push({ from, to, bottom: topIn.map((h, n) => Math.min(h, top[n]) - 0.06), top, topIn, slant });
       }
       const x = e.a[0] + e.out[0] * side, s = e.a[1] + e.out[1] * side;
       add(strip(sides, t), e.open ? stone : wood, x, 0, -s).rotation.y = yaw;
-      add(strip(caps, t), cap, x, 0, -s).rotation.y = yaw;
+      if (!e.joined) add(strip(caps, t), cap, x, 0, -s).rotation.y = yaw;
     }
 
     // Rock underneath, so the course floats.

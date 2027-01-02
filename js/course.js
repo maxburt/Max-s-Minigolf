@@ -156,7 +156,7 @@ Golf.buildCourse = function (THREE, hole, before = null) {
       for (const n of open) squaresAlong(outline[n], outline[(n + 1) % outline.length], (i, j) => onEdge.add(i + ',' + j));
     }
     // Where another platform carries on at the same height, there is no edge to see.
-    const goesOn = (x, s) => inside(x, s) || floors.some((o) => o !== f && o.inside(x, s) && Math.abs(o.height(x, s) - height(x, s)) < 0.05);
+    const goesOn = (x, s) => inside(x, s) || floors.some((o) => o !== f && o.inside(x, s) && Math.abs(o.height(x, s) - height(x, s)) < 0.01);
     // The same test as inside, a row at a time: where each outline crosses the row.
     const crossings = (s) => f.areas.map(({ outline }) => outline.flatMap(([xi, si], n) => {
       const [xj, sj] = outline[(n || outline.length) - 1];
@@ -210,6 +210,26 @@ Golf.buildCourse = function (THREE, hole, before = null) {
 
   // ---- Edges: a wall just outside the outline, or an open lip just inside it.
   const edges = [];
+  const floorAbout = (index) => floors[hole.floors ? index : 0];
+  // Where the wall of one platform carries on as the wall of another, as beside a bridge.
+  // Gives the direction of that other wall at corner c, or null. starts: whether it starts there.
+  function carriesOn(index, c, starts, dir) {
+    if (!hole.key) return null;
+    let best = null, most = -Infinity;
+    for (const [other, { outline, open = [] }] of hole.areas.entries()) {
+      if (other === index) continue;
+      const n = outline.length;
+      outline.forEach((p, k) => {
+        if (Math.hypot(p[0] - c[0], p[1] - c[1]) > 0.01 || Math.abs(floorAbout(other).height(...c) - floorAbout(index).height(...c)) > 0.05) return;
+        const [wall, gap] = starts ? [k, (k + n - 1) % n] : [(k + n - 1) % n, k];
+        if (open.includes(wall) || !open.includes(gap)) return;
+        const u = outline[wall], v = outline[(wall + 1) % n], size = Math.hypot(v[0] - u[0], v[1] - u[1]), way = [(v[0] - u[0]) / size, (v[1] - u[1]) / size];
+        const straight = way[0] * dir[0] + way[1] * dir[1];
+        if (straight > most) { best = way; most = straight; }
+      });
+    }
+    return best;
+  }
   for (const [index, { outline, open = [], tall = [] }] of hole.areas.entries()) {
     const n = outline.length, floor = floors[hole.floors ? index : 0], { height } = floor;
     outline.forEach((a, i) => {
@@ -228,8 +248,8 @@ Golf.buildCourse = function (THREE, hole, before = null) {
       const steps = Math.ceil(length / 0.2), heights = [];
       for (let k = 0; k <= steps; k++) heights.push(ground(length * k / steps));
       const low = Math.min(...heights), high = Math.max(...heights), sloped = high - low > 0.001;
-      const from = -grow(before, a, b, (i + n - 1) % n);
-      const to = length + grow(a, b, after, (i + 1) % n);
+      let from = -grow(before, a, b, (i + n - 1) % n);
+      let to = length + grow(a, b, after, (i + 1) % n);
       const cuts = [from];
       if (sloped) for (let k = 0; k <= steps; k++) {
         // A straight stretch needs no extra pieces.
@@ -237,8 +257,29 @@ Golf.buildCourse = function (THREE, hole, before = null) {
         cuts.push(length * k / steps);
       }
       cuts.push(to);
+      // Two walls that carry on are cut at the same slant, so that they meet. slant is how much
+      // longer the outside of the wall is than the inside, at its start and its end.
+      const slant = [0, 0], out = [dir[1], -dir[0]];
+      if (!isOpen) for (const end of [0, 1]) {
+        const way = open.includes(end ? (i + 1) % n : (i + n - 1) % n) && carriesOn(index, end ? b : a, !!end, dir);
+        if (!way) continue;
+        const [p, q] = end ? [dir, way] : [way, dir], turn = Math.atan2(p[0] * q[1] - p[1] * q[0], p[0] * q[0] + p[1] * q[1]);
+        slant[end] = Math.max(-length * 0.45, WALL_THICKNESS * Math.max(-3, Math.min(1, Math.tan(turn / 2))));
+        // On a very sharp inward bend, a square end would stick out into the other platform.
+        const trim = turn < -Math.PI / 2 ? Math.min(length * 0.45, WALL_THICKNESS * Math.tan(-turn - Math.PI / 2)) : 0;
+        if (end) to -= trim; else from += trim;
+      }
+      // Just inside an open edge the ground can be lower, and the lip must stay under it.
+      const inner = (d) => height(a[0] + dir[0] * d - out[0] * WALL_THICKNESS, a[1] + dir[1] * d - out[1] * WALL_THICKNESS);
+      const under = isOpen && hole.floors ? Math.min(low, ...heights.map((_, k) => inner(length * k / steps))) : low;
+      // An open edge with another platform right behind it can't be seen.
+      const joined = isOpen && !!hole.key && [0.02, 0.25, 0.5, 0.75, 0.98].every((k) => {
+        const x = a[0] + dir[0] * length * k + out[0] * 0.02, s = a[1] + dir[1] * length * k + out[1] * 0.02;
+        return hole.areas.some((o, other) => other !== index && within(o.outline, x, s) && Math.abs(floorAbout(other).height(x, s) - ground(length * k)) < 0.05);
+      });
       edges.push({
-        a, dir, out: [dir[1], -dir[0]], length, from, to, open: isOpen, wall: tall.find(([k]) => k === i)?.[1] ?? WALL_HEIGHT, low, high, sloped, ground, floor: floors.indexOf(floor),
+        slant, inner, under, joined,
+        a, dir, out, length, from, to, open: isOpen, wall: tall.find(([k]) => k === i)?.[1] ?? WALL_HEIGHT, low, high, sloped, ground, floor: floors.indexOf(floor),
         // The sides of a raised platform end at its underside. Others go down to the rock.
         raised: floor.raised, bottom: floor.raised ? low - SLAB : -0.6,
         cuts: cuts.filter((c, k) => k === 0 || c - cuts[k - 1] > 1e-6),

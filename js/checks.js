@@ -230,6 +230,26 @@ Golf.runChecks = async function (THREE, RAPIER) {
     }
   }
   await check('Jumping under a low deck does not go through it', highest + R <= 0.8 - course.SLAB + 0.03, `top of the ball at ${f(highest + R)}, underside at ${f(0.8 - course.SLAB)}`);
+  // A short, steep bridge: the hidden edges at its ends must never touch the ball, so the
+  // same putts have to roll the same without them.
+  const steep = Golf.buildCourse(THREE, Golf.levels.toHole(Golf.levels.settle({ ...Golf.levels.blank(), tee: [0, 0, 1], cup: [1, 10, 2], areas: [
+    box(1, -1.5, -1.5, 1.5, 5, [2]), box(2, -1.5, 6.5, 1.5, 12, [0], 2), box(3, -1.5, 5, 1.5, 6.5, [0, 2], 0, { from: 0, to: 2, rise: 2 }),
+  ] })));
+  const pair = [steep, { ...steep, edges: steep.edges.filter((e) => !e.open) }].map((c) => Golf.createSim(RAPIER, c, { ...Golf.DEFAULT_TUNING }));
+  let touched = 0;
+  for (let i = 0; i < 40; i++) {
+    const ends = pair.map((one) => {
+      one.reset();
+      one.placeAt(-1 + i % 5 * 0.5, i % 2 ? 8.5 : 3, i % 2 ? 2 : 0);
+      one.putt(0.1, i % 2 ? 1 : -1, 0.2 + i * 0.02);
+      for (let k = 0; k < 500; k++) one.step();
+      return one.position;
+    });
+    if (Math.hypot(ends[0].x - ends[1].x, ends[0].y - ends[1].y, ends[0].z - ends[1].z) > 0.02) touched++;
+  }
+  pair.forEach((one) => one.free());
+  await check("The ball never touches the hidden ends of a steep bridge", !touched, `${touched} of 40 putts`);
+
   // ---- Hills, tunnels and tall walls from the level editor
   const built = (parts) => Golf.levels.toHole(Golf.levels.settle({ ...Golf.levels.blank(), cup: [2, 16, 1], areas: [box(1, -3, -1.5, 3, 18, [])], ...parts }));
   load(built({ hills: [{ x: 0, s: 5, r: 2, h: 0.6, on: 1 }] }));
